@@ -7,12 +7,12 @@ This is written primarily for **macOS**, with Linux server differences at the en
 
 ## What it will do (read this first)
 
-- cron triggers every day **after the UK 10:00 release**; **which days it actually grabs is decided by `.env`'s `RUN_DAYS`** (default Wed/Thu/Fri, changeable). A run day grabs **TARGET_COUNT** courts (default 4, changeable in `.env`) of different slots on the "run day + 7 days" day (preferring 18:00→20:00, with 17:20 as fallback).
+- cron triggers every day **after the UK 22:00 (10pm) release**; **which days it actually grabs is decided by `.env`'s `RUN_DAYS`** (default Wed/Thu/Fri, changeable). A run day grabs **TARGET_COUNT** courts (default 4, changeable in `.env`) of different slots on the "run day + 7 days" day (preferring 18:00→20:00, with 17:20 as fallback).
 - **All or nothing**: if a day can't be filled, clear it and give up that day; the next run day grabs its corresponding next-week date instead; if the last day in `RUN_DAYS` still fails, give up for the week. Once a day fills up, the rest of the week's days auto-skip (a database flag).
 - Grabbed courts are **added to the basket and an email is sent** to notify you, **never auto-paying**.
 
 ### ⚠️ Three hard prerequisites (it won't succeed without them)
-1. **On the `RUN_DAYS` days, at UK 10:00 the machine must be on, awake, and online** (a laptop that's asleep/offline won't run).
+1. **On the `RUN_DAYS` days, at UK 22:00 (10pm) the machine must be on, awake, and online** (a laptop that's asleep/offline won't run).
 2. **The machine's timezone must align with the release time** (see step 5).
 3. **After receiving the "grabbed it" email, you must pay before the basket expires** — the script judges "the week is done" from the database, won't auto re-grab, and if unpaid the week ends up empty.
 
@@ -74,7 +74,7 @@ Open `.env` in an editor and fill in:
 
 ## Step 5 · Timezone (most critical, easy to get wrong)
 
-The release is at **UK time 10:00**, and the script judges by the **machine's local time**. Pick one of two:
+The release is at **UK time 22:00 (10pm)**, and the script judges by the **machine's local time**. Pick one of two:
 
 **Option A (recommended): set the machine's timezone to the UK**
 ```bash
@@ -82,11 +82,11 @@ The release is at **UK time 10:00**, and the script judges by the **machine's lo
 sudo systemsetup -settimezone Europe/London
 date '+%Z %z'        # seeing GMT/+0000 or BST/+0100 means it's correct
 ```
-After that, use 09:58 for cron and the default 10:00 for the script's `--release-time`.
+After that, use 21:58 for cron and the default 22:00 for the script's `--release-time`.
 
 **Option B: keep the machine in another timezone**
-Change both the cron time and `--release-time` to "**the local time equal to UK 10:00**".
-For example, on a machine in Beijing time (UTC+8), UK summer time 10:00 = Beijing **17:00**, so use `16:58` for cron and add `--release-time 17:00`.
+Change both the cron time and `--release-time` to "**the local time equal to UK 22:00**".
+For example, on a machine in Beijing time (UTC+8), UK summer time 22:00 = Beijing **05:00 the next day**, so use `04:58` for cron and add `--release-time 05:00`.
 > If unsure, use Option A — it's the most hassle-free.
 
 ---
@@ -119,14 +119,14 @@ crontab -e
 ```
 Add this line (**replace `<PROJECT_DIR>` and `<UV_PATH>` with the actual values from steps 2/7.1**):
 ```cron
-58 9 * * * cd <PROJECT_DIR> && <UV_PATH> run python weekly_grab.py >> <PROJECT_DIR>/grab.log 2>&1
+58 21 * * * cd <PROJECT_DIR> && <UV_PATH> run python weekly_grab.py >> <PROJECT_DIR>/grab.log 2>&1
 ```
-Meaning: **starts at 09:58 every day** (`* * *` = every day; `58 9` = 09:58). **Which days it actually grabs is decided by `.env`'s `RUN_DAYS`** — on non-run days the script exits on its own within 1 second (without opening the browser). This way you only change `.env` to switch days, never cron. The script waits until exactly 10:00 to start grabbing; the 09:58 start leaves time to log in. Logs go to `grab.log`.
-> Option B timezone: change `58 9` to the corresponding local time, and append `--release-time <local HH:MM equal to UK 10am>` after `weekly_grab.py` in the command.
+Meaning: **starts at 21:58 every day** (`* * *` = every day; `58 21` = 21:58). **Which days it actually grabs is decided by `.env`'s `RUN_DAYS`** — on non-run days the script exits on its own within 1 second (without opening the browser). This way you only change `.env` to switch days, never cron. The script waits until exactly 22:00 to start grabbing; the 21:58 start leaves time to log in. Logs go to `grab.log`.
+> Option B timezone: change `58 21` to the corresponding local time, and append `--release-time <local HH:MM equal to UK 10pm>` after `weekly_grab.py` in the command.
 
 ### 7.3 (macOS) Make the machine wake automatically on time
 ```bash
-sudo pmset repeat wakeorpoweron MTWRFSU 09:55:00   # wake at 09:55 every day (before cron; the script exits on its own on non-run days)
+sudo pmset repeat wakeorpoweron MTWRFSU 21:55:00   # wake at 21:55 every day (before cron; the script exits on its own on non-run days)
 pmset -g sched                                     # confirm it's set
 ```
 > Also: **plug in power, stay online, and don't let it fully sleep/shut down**. A closed lid may still sleep, so it's best to keep it on power and set "never sleep" in Energy settings, or keep it always on with external power.

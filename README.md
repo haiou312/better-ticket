@@ -22,7 +22,7 @@ Two entry points:
 - **How do later run days know whether earlier ones succeeded?** Via the database's **per-week `secured` flag** — all run days of the same week land at +7 in the same next-week ISO week and share one flag; once a day fills up it's flagged, and later days that read it will skip.
 - **All or nothing**: only "N filled on a single day" is accepted. If a day can't be filled, the **scattered courts are cleared** so half a set isn't left.
 - **Stop once full**: after filling N on a day, the rest of the week's days auto-skip (judged from the **SQLite** record, not the account — faster, and avoids re-grabbing).
-- Slot priority: `18:00→18:40→19:20→20:00`, with `17:20` as fallback if any are missing. It doesn't start grabbing until the release time (default 10:00).
+- Slot priority: `18:00→18:40→19:20→20:00`, with `17:20` as fallback if any are missing. It doesn't start grabbing until the release time (default 22:00, i.e. 10pm UK).
 - Grabbed → added to basket → email sent (which day, which courts + payment link) → written to SQLite.
 
 > ⚠️ Because "whether the week is done" is judged by the database: **after grabbing, please pay before the basket expires**, otherwise the script will think it's complete and won't top up this week, leaving you with nothing.
@@ -63,7 +63,7 @@ cp .env.example .env                  # fill in account/password/email (see "Par
 | `--target-count` | how many to fill in one day | reads `.env`'s `TARGET_COUNT` (default 4); the command line can override |
 | `--windows` | preferred slots (in priority order, space-separated) | `18:00-18:40 18:40-19:20 19:20-20:00 20:00-20:40` |
 | `--fallback` | fallback slots | `17:20-18:00` |
-| `--release-time` | release time `HH:MM`; don't grab until then | `10:00` |
+| `--release-time` | release time `HH:MM`; don't grab until then | `22:00` (10pm UK) |
 | `--max-minutes` | maximum time per run (minutes) | `10` |
 | `--venue` / `--activity` | venue / activity slug | `finsbury-leisure-centre` / `badminton-40min` |
 | `--headed` | headed browser (default is headless, cron-friendly) | no |

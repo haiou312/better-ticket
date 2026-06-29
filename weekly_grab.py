@@ -6,7 +6,7 @@ Model: each week, lock in "4 slots on a single day" (one court per slot for a si
 Prefer next Wednesday; if it can't be filled, roll over to next Thursday, then next Friday;
 if all three fail, give up for the week. Repeat every week.
 
-- cron runs the same script ~10:00 every day; .env's RUN_DAYS (default Wed,Thu,Fri) decides
+- cron runs the same script ~22:00 (10pm) every day; .env's RUN_DAYS (default Wed,Thu,Fri) decides
   "whether to actually grab today". Target date = run day + 7 (this Wed -> next Wed ..., each
   run day grabs its own corresponding next-week day, preferring the earliest day).
 - **Whether the week is done is decided by the database** (not the account): once the script
@@ -92,7 +92,7 @@ def parse_args():
                     help="preferred slots (in priority order)")
     ap.add_argument("--fallback", nargs="*", default=DEFAULT_FALLBACK,
                     help="fallback slots (used when the preferred slots are not enough)")
-    ap.add_argument("--release-time", default="10:00", help="release time HH:MM; do not grab until then")
+    ap.add_argument("--release-time", default="22:00", help="release time HH:MM (10pm UK); do not grab until then")
     ap.add_argument("--interval", type=float, default=0.6, help="refresh interval (seconds)")
     ap.add_argument("--max-minutes", type=float, default=10, help="maximum time per run (minutes)")
     ap.add_argument("--headed", action="store_true", help="headed (default is headless, cron-friendly)")
@@ -258,7 +258,7 @@ def grab_day(page, url, candidates, target_count, args) -> list:
         if len(added) >= target_count:
             break
         if not progressed:
-            time.sleep(args.interval)  # no progress this round, wait a bit and refresh (slots at 10:00 may be released gradually)
+            time.sleep(args.interval)  # no progress this round, wait a bit and refresh (slots at 22:00 may be released gradually)
     return added
 
 
