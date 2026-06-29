@@ -1,0 +1,35 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# pytest
+.pytest_cache/
+
+# 账号密码 / 浏览器会话 —— 绝不提交
+.env
+.env.*
+!.env.example
+.browser-profile/
+
+# 运行产物 / 探测 dump
+shots/
+*_dump.html
+*_dump.png
+*_dump.*
+modal*.html
+
+# 数据库 / 日志
+*.db
+grab.log
+
+# macOS / 编辑器
+.DS_Store
+.idea/
+.vscode/

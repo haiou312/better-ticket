@@ -1,0 +1,20 @@
+[project]
+name = "better-ticket"
+version = "0.1.0"
+description = "自动抢 Better 羽毛球场（Playwright + cron）"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "certifi>=2026.5.20",
+    "playwright>=1.60.0",
+    "python-dotenv>=1.2.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.3",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
