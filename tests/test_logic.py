@@ -1,8 +1,8 @@
-"""纯逻辑单元测试（不碰浏览器/网络/登录）。
+"""Pure logic unit tests (no browser/network/login).
 
-跑：  uv run pytest
-覆盖：日期计算、ISO 周、RUN_DAYS/TARGET_COUNT 解析、时段格式化、SQLite 决策、邮件文案。
-不覆盖（依赖真实站点，留给 verify_*.py 手动/集成验证）：登录、抢取、选场、读账户预订、加购。
+Run:  uv run pytest
+Covers: date computation, ISO week, RUN_DAYS/TARGET_COUNT parsing, slot formatting, SQLite decisions, email copy.
+Not covered (depends on the real site, left to verify_*.py for manual/integration testing): login, grabbing, court selection, reading account bookings, add to basket.
 """
 import datetime as dt
 
@@ -13,7 +13,7 @@ import db
 import weekly_grab as w
 
 
-# ---------------- book: 时段字符串 ----------------
+# ---------------- book: slot strings ----------------
 
 def test_norm_frag():
     assert book.norm_frag("17:20 - 18:00") == "17:20-18:00"
@@ -25,22 +25,22 @@ def test_pretty_roundtrip():
     assert book.pretty(book.norm_frag("18:00 - 18:40")) == "18:00 - 18:40"
 
 
-# ---------------- 目标日 = 运行日 + 7 ----------------
+# ---------------- target date = run day + 7 ----------------
 
 def test_target_is_run_day_plus_7():
-    assert w.compute_target_date(dt.date(2026, 6, 17)) == dt.date(2026, 6, 24)  # Wed→下周三
-    assert w.compute_target_date(dt.date(2026, 6, 18)) == dt.date(2026, 6, 25)  # Thu→下周四
-    assert w.compute_target_date(dt.date(2026, 6, 19)) == dt.date(2026, 6, 26)  # Fri→下周五
+    assert w.compute_target_date(dt.date(2026, 6, 17)) == dt.date(2026, 6, 24)  # Wed -> next Wed
+    assert w.compute_target_date(dt.date(2026, 6, 18)) == dt.date(2026, 6, 25)  # Thu -> next Thu
+    assert w.compute_target_date(dt.date(2026, 6, 19)) == dt.date(2026, 6, 26)  # Fri -> next Fri
 
 
 def test_target_date_override():
     assert w.compute_target_date(dt.date(2026, 6, 17), "2026-07-01") == dt.date(2026, 7, 1)
 
 
-# ---------------- ISO 周：一周内各运行日 +7 落在同一目标周 ----------------
+# ---------------- ISO week: each run day of a week +7 lands in the same target week ----------------
 
 def test_week_key_same_for_run_days_of_one_week():
-    # 本周一/三/五（2026-06-15/17/19）+7 → 06-22/24/26 → 同一 ISO 周 → 同一 key（级联靠它）
+    # this week's Mon/Wed/Fri (2026-06-15/17/19) +7 -> 06-22/24/26 -> same ISO week -> same key (the cascade relies on this)
     keys = {db.week_key_of(w.compute_target_date(dt.date(2026, 6, d))) for d in (15, 17, 19)}
     assert len(keys) == 1
 
@@ -49,11 +49,11 @@ def test_week_key_format():
     assert db.week_key_of(dt.date(2026, 6, 24)) == "2026-W26"
 
 
-# ---------------- RUN_DAYS 解析 ----------------
+# ---------------- RUN_DAYS parsing ----------------
 
 @pytest.fixture
 def no_dotenv(monkeypatch):
-    """让 _env_* 不读真实 .env，只看测试设置的环境变量。"""
+    """Make _env_* not read the real .env, looking only at the env vars set by the test."""
     monkeypatch.setattr(w, "load_dotenv", lambda *a, **k: None)
 
 
@@ -63,8 +63,8 @@ def no_dotenv(monkeypatch):
     ("mon fri", {0, 4}),
     ("Tue, Thu", {1, 3}),
     ("Wed", {2}),
-    ("garbage", {2, 3, 4}),   # 非法 → 默认
-    ("", {2, 3, 4}),          # 空 → 默认
+    ("garbage", {2, 3, 4}),   # invalid -> default
+    ("", {2, 3, 4}),          # empty -> default
 ])
 def test_run_days_parse(no_dotenv, monkeypatch, raw, expected):
     monkeypatch.setenv("RUN_DAYS", raw)
@@ -78,14 +78,14 @@ def test_run_days_default_when_unset(no_dotenv, monkeypatch):
 
 def test_is_last_is_max_run_day(no_dotenv, monkeypatch):
     monkeypatch.setenv("RUN_DAYS", "Mon,Wed,Fri")
-    assert max(w._env_run_days()) == 4  # 最后一天 = Fri
+    assert max(w._env_run_days()) == 4  # last day = Fri
 
 
 def test_fmt_days_sorted_names():
     assert w._fmt_days({4, 2, 3}) == "Wed,Thu,Fri"
 
 
-# ---------------- TARGET_COUNT 解析 ----------------
+# ---------------- TARGET_COUNT parsing ----------------
 
 def test_target_count_from_env(no_dotenv, monkeypatch):
     monkeypatch.setenv("TARGET_COUNT", "6")
@@ -97,7 +97,7 @@ def test_target_count_default_on_bad(no_dotenv, monkeypatch):
     assert w._env_target_count() == 4
 
 
-# ---------------- SQLite 决策（临时库）----------------
+# ---------------- SQLite decisions (temporary database) ----------------
 
 def test_secured_flow(tmp_path):
     p = str(tmp_path / "t.db")
@@ -116,7 +116,7 @@ def test_given_up_does_not_overwrite_secured(tmp_path):
     wk = "2026-W26"
     db.mark_week_secured(wk, "2026-06-24",
                          [{"start": "18:00", "end": "18:40", "court": "C1"}], db_path=p)
-    db.mark_week_given_up(wk, db_path=p)          # 不应覆盖已 secured
+    db.mark_week_given_up(wk, db_path=p)          # should not overwrite an already-secured week
     assert db.is_week_secured(wk, db_path=p) is True
 
 
@@ -137,18 +137,18 @@ def test_record_run_and_history(tmp_path):
                   [{"start": "18:00", "end": "18:40", "court": "C1"}], "secured", db_path=p)
     rows = db.history(db_path=p)
     assert len(rows) == 2
-    assert rows[0]["status"] == "secured"          # 新到旧
+    assert rows[0]["status"] == "secured"          # newest to oldest
     assert len(db.history(wk, db_path=p)) == 2
 
 
-# ---------------- 邮件文案 ----------------
+# ---------------- email copy ----------------
 
 def test_email_success():
     added = [{"start": "18:00", "end": "18:40", "court": "Court 2"}]
     subj, body = w.email_success(dt.date(2026, 6, 24), "Wed", added, 4)
     assert "✅" in subj and "06/24" in subj
     assert "Court 2" in body
-    assert book.CHECKOUT_URL in body               # 含付款链接
+    assert book.CHECKOUT_URL in body               # contains the payment link
 
 
 def test_email_partial():
@@ -160,10 +160,10 @@ def test_email_partial():
 def test_email_giveup():
     subj, body = w.email_giveup(dt.date(2026, 6, 24), 3, 4)
     assert "❌" in subj
-    assert "放弃" in body
+    assert "given up" in body
 
 
-# ---------------- 已确认预订解析（脆弱正则，重点测）----------------
+# ---------------- confirmed-booking parsing (fragile regex, tested closely) ----------------
 
 def test_parse_confirmed_bookings():
     text = (
@@ -180,10 +180,10 @@ def test_parse_confirmed_bookings():
 
 
 def test_parse_confirmed_bookings_empty():
-    assert book.parse_confirmed_bookings("没有任何预订 14.30 abc") == []
+    assert book.parse_confirmed_bookings("no bookings at all 14.30 abc") == []
 
 
-# ---------------- 购物车解析 ----------------
+# ---------------- basket parsing ----------------
 
 def test_parse_basket():
     text = (
@@ -203,7 +203,7 @@ def test_parse_basket_empty():
     assert book.parse_basket("Your shopping basket is empty") == []
 
 
-# ---------------- 放票时刻解析 ----------------
+# ---------------- release-time parsing ----------------
 
 def test_parse_start_at_future_today():
     now = dt.datetime(2026, 6, 9, 9, 0, 0)
@@ -223,10 +223,10 @@ def test_parse_start_at_seconds_and_iso():
 
 def test_parse_start_at_bad_raises():
     with pytest.raises(ValueError):
-        book.parse_start_at("乱写", dt.datetime(2026, 6, 9, 9, 0, 0))
+        book.parse_start_at("nonsense", dt.datetime(2026, 6, 9, 9, 0, 0))
 
 
-# ---------------- 抢取选择（优先级 + 过滤 + 截断）----------------
+# ---------------- grab selection (priority + filtering + truncation) ----------------
 
 CANDS = ["18:00-18:40", "18:40-19:20", "19:20-20:00", "20:00-20:40", "17:20-18:00"]
 
@@ -237,11 +237,11 @@ def _card(spaces, fully=False, href="x"):
 
 def test_select_to_grab_priority_and_filters():
     cards = {
-        "18:00-18:40": _card(0),                 # 0 位 → 跳过
-        "18:40-19:20": _card(2),                 # 已拿到 → 跳过
-        "19:20-20:00": _card(1, fully=True),     # 满员 → 跳过
+        "18:00-18:40": _card(0),                 # 0 spaces -> skip
+        "18:40-19:20": _card(2),                 # already grabbed -> skip
+        "19:20-20:00": _card(1, fully=True),     # fully booked -> skip
         "20:00-20:40": _card(3),                 # ✓
-        "17:20-18:00": _card(1),                 # ✓（兜底）
+        "17:20-18:00": _card(1),                 # ✓ (fallback)
     }
     assert w.select_to_grab(cards, CANDS, {"18:40"}, 2) == ["20:00-20:40", "17:20-18:00"]
 
@@ -257,7 +257,7 @@ def test_select_to_grab_skips_no_href():
     assert w.select_to_grab(cards, ["18:00-18:40"], set(), 4) == []
 
 
-# ---------------- 结局判定 ----------------
+# ---------------- outcome decision ----------------
 
 def test_decide_outcome():
     assert w.decide_outcome(4, 4, False) == "secured"
@@ -267,7 +267,7 @@ def test_decide_outcome():
     assert w.decide_outcome(0, 4, True) == "given_up"
 
 
-# ---------------- 购物车场地号合并 ----------------
+# ---------------- merging basket court numbers ----------------
 
 def test_merge_court_info():
     added = [{"start": "18:00", "end": "18:40", "court": ""},

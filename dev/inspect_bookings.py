@@ -1,4 +1,4 @@
-"""只读：dump My account bookings 页的卡片 DOM 结构，确定稳定选择器。"""
+"""Read-only: dump the card DOM structure of the My account bookings page to determine stable selectors."""
 from playwright.sync_api import sync_playwright
 import book
 
@@ -10,7 +10,7 @@ def main():
         ctx = p.chromium.launch_persistent_context(book.USER_DATA_DIR, headless=True,
                                                     viewport={"width": 1280, "height": 900})
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        # 确保登录
+        # ensure logged in
         page.goto(book.BYTIME_URL.format(venue="finsbury-leisure-centre",
                                           activity="badminton-40min", date="2026-06-10"),
                   wait_until="domcontentloaded", timeout=40000)
@@ -21,18 +21,18 @@ def main():
         page.goto(BOOKINGS, wait_until="domcontentloaded", timeout=40000)
         page.wait_for_timeout(3500)
         print("URL:", page.url)
-        # 找含日期 'DD Mon YYYY' 的元素，向上找重复的卡片容器 class
+        # find elements containing a date 'DD Mon YYYY', then look upward for the repeating card container class
         js = r"""
         () => {
           const reDate = /\b\d{2}\s\w{3}\s\d{4}\b/;
           const reTime = /\b\d{2}:\d{2}\s*-\s*\d{2}:\d{2}\b/;
-          // 找所有含 time 文本的最小元素，回溯卡片
+          // find all smallest elements containing time text, then trace back to the card
           const out = [];
           const seen = new Set();
           document.querySelectorAll('*').forEach(el => {
             const t = (el.textContent||'').trim();
             if (reDate.test(t) && reTime.test(t) && t.length < 200) {
-              // 记录该元素及其 class（可能是卡片）
+              // record this element and its class (possibly the card)
               const key = el.className + '|' + t.slice(0,40);
               if (!seen.has(key)) { seen.add(key);
                 out.push({ tag: el.tagName.toLowerCase(), cls: (el.className||'').toString().slice(0,80), text: t.replace(/\s+/g,' ').slice(0,120) });

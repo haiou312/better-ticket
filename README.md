@@ -1,138 +1,138 @@
-# better-ticket — 自动抢 Better 羽毛球场
+# better-ticket — automatically grab Better badminton courts
 
-Playwright + Python 脚本，自动在 [bookings.better.org.uk](https://bookings.better.org.uk)（GLL Better）抢羽毛球场：登录 → 抢到目标时段 → **加入购物车并邮件通知你去付款**。
+A Playwright + Python script that automatically grabs badminton courts on [bookings.better.org.uk](https://bookings.better.org.uk) (GLL Better): log in → grab the target slots → **add to basket and email you to go pay**.
 
-> ⚠️ **脚本永不自动付款**。它只做到"加入购物车"，最后的结算/付款由你手动在浏览器完成。
-
----
-
-## 是什么
-
-两个入口：
-
-- **`weekly_grab.py`（主力，配合 cron）** —— 每周自动抢"一整天的 4 个场"。
-- **`book.py`（手动版）** —— 指定日期/时段即时抢、查看可订情况、清空购物车、调试。
-
-### weekly_grab 的逻辑（每周循环）
-
-- 一周只要**某一天**的 N 个时段（默认 4；单账号同一时间只能订 1 块场，所以是同一天的 N 个**不同**时段）。
-- 哪几天跑由 `.env` 的 **`RUN_DAYS`** 决定（默认 `Wed,Thu,Fri`，可改成 `Mon,Wed,Fri`、`Mon,Fri`、`Wed` 等）。
-- 目标日 = **运行日 + 7**：每个运行日抢"它+7"那天（如 Wed 抢下周三），**优先最早的运行日**。
-- **级联**：按 `RUN_DAYS` 顺序，先抢最早那天；当天凑不齐就放弃当天，下一个运行日抢它对应的下周日期；`RUN_DAYS` 里最后一天还不行则**本周放弃**。
-- **后面的运行日怎么知道前面抢到没？** 靠数据库的**按周 `secured` 标记**——同一周的各运行日 +7 都落在下周同一 ISO 周，共享一个标记；某天抢满就标记，后面的天读到就跳过。
-- **全有或全无**：只接受"某天齐 N 个"。当天凑不齐就**清掉零散场**，不留半套。
-- **拿齐就停**：某天抢满 N 个后，本周后面的天自动跳过（以 **SQLite** 记录判断，不看账户——更快、不会重复抢）。
-- 时段优先级：`18:00→18:40→19:20→20:00`，缺了用 `17:20` 补。放票时刻（默认 10:00）才开抢。
-- 抢到 → 加入购物车 → 发邮件（锁定哪天、哪些场 + 付款链接）→ 写 SQLite。
-
-> ⚠️ 因为"本周是否已搞定"按数据库判断：**抢到后请在购物车过期前尽快付款**，否则脚本以为已完成、本周不会再补，你就空了。
+> ⚠️ **The script never auto-pays.** It only goes as far as "add to basket"; the final checkout/payment is done by you manually in the browser.
 
 ---
 
-## 怎么部署
+## What it is
 
-**新机器 / 定时上线的完整步骤见 👉 [DEPLOY.md](DEPLOY.md)**（装 uv → 克隆 → 依赖 → `.env` → 时区 → 自检 → cron → 验证 → 排错）。
+Two entry points:
 
-最简版（已装好 uv 的机器）：
+- **`weekly_grab.py` (the workhorse, paired with cron)** — automatically grabs "4 courts on a single day" every week.
+- **`book.py` (manual version)** — grab a specified date/slots on demand, view availability, empty the basket, debug.
+
+### weekly_grab logic (repeats every week)
+
+- Each week it only needs N slots on **one day** (default 4; a single account can only book 1 court at a given time, so it's N **different** slots on the same day).
+- Which days it runs is decided by `.env`'s **`RUN_DAYS`** (default `Wed,Thu,Fri`; can be changed to `Mon,Wed,Fri`, `Mon,Fri`, `Wed`, etc.).
+- Target date = **run day + 7**: each run day grabs the "it + 7" day (e.g. Wed grabs next Wednesday), **preferring the earliest run day**.
+- **Cascade**: in `RUN_DAYS` order, grab the earliest day first; if it can't be filled that day, give up that day and the next run day grabs its corresponding next-week date; if the last day in `RUN_DAYS` still fails, **give up for the week**.
+- **How do later run days know whether earlier ones succeeded?** Via the database's **per-week `secured` flag** — all run days of the same week land at +7 in the same next-week ISO week and share one flag; once a day fills up it's flagged, and later days that read it will skip.
+- **All or nothing**: only "N filled on a single day" is accepted. If a day can't be filled, the **scattered courts are cleared** so half a set isn't left.
+- **Stop once full**: after filling N on a day, the rest of the week's days auto-skip (judged from the **SQLite** record, not the account — faster, and avoids re-grabbing).
+- Slot priority: `18:00→18:40→19:20→20:00`, with `17:20` as fallback if any are missing. It doesn't start grabbing until the release time (default 10:00).
+- Grabbed → added to basket → email sent (which day, which courts + payment link) → written to SQLite.
+
+> ⚠️ Because "whether the week is done" is judged by the database: **after grabbing, please pay before the basket expires**, otherwise the script will think it's complete and won't top up this week, leaving you with nothing.
+
+---
+
+## How to deploy
+
+**For the full steps on a new machine / scheduled go-live, see 👉 [DEPLOY.md](DEPLOY.md)** (install uv → clone → dependencies → `.env` → timezone → self-check → cron → verify → troubleshoot).
+
+Minimal version (machine that already has uv):
 ```bash
-uv sync                               # 装依赖
-uv run playwright install chromium    # 装浏览器（首次）
-cp .env.example .env                  # 填账号密码/邮箱（见下"参数"）
-# 上线：把 weekly_grab.py 挂到 cron 每天放票时刻跑（哪天真正抢由 .env 的 RUN_DAYS 决定，详见 DEPLOY.md）
+uv sync                               # install dependencies
+uv run playwright install chromium    # install the browser (first time)
+cp .env.example .env                  # fill in account/password/email (see "Parameters" below)
+# Go live: hook weekly_grab.py into cron to run at the release time every day (which day it actually grabs is decided by .env's RUN_DAYS; see DEPLOY.md)
 ```
 
 ---
 
-## 参数
+## Parameters
 
-### `.env`（配置项，gitignore 不上传）
+### `.env` (configuration, gitignored, not uploaded)
 
-| 变量 | 说明 |
+| Variable | Description |
 |------|------|
-| `BETTER_USERNAME` / `BETTER_PASSWORD` | Better 登录（cron 无人值守必填）|
-| `TARGET_COUNT` | 一天要抢几场（默认 `4`）。**改这里即可调数量，下次运行自动生效，不用改 cron/重启** |
-| `RUN_DAYS` | 哪几天跑（默认 `Wed,Thu,Fri`）。缩写逗号分隔，如 `Mon,Wed,Fri` / `Mon,Fri` / `Wed`。**改这里即可换日子**（cron 设成每天跑，由它决定今天干不干活）|
-| `GMAIL_USER` | 发信 Gmail 地址 |
-| `GMAIL_APP_PASSWORD` | Gmail **应用专用密码**（非登录密码：Google 账户→安全性→两步验证→应用专用密码）|
-| `EMAIL_TO` | 收件人（默认 = `GMAIL_USER`，可设成别的邮箱）|
+| `BETTER_USERNAME` / `BETTER_PASSWORD` | Better login (required for unattended cron) |
+| `TARGET_COUNT` | how many courts to grab in a day (default `4`). **Change this to adjust the count; it takes effect on the next run, no need to change cron/restart** |
+| `RUN_DAYS` | which days to run (default `Wed,Thu,Fri`). Comma-separated abbreviations, e.g. `Mon,Wed,Fri` / `Mon,Fri` / `Wed`. **Change this to switch days** (set cron to run daily and let this decide whether today does any work) |
+| `GMAIL_USER` | the Gmail address used to send mail |
+| `GMAIL_APP_PASSWORD` | Gmail **app-specific password** (not your login password: Google Account → Security → 2-Step Verification → App passwords) |
+| `EMAIL_TO` | recipient (defaults to `GMAIL_USER`, can be set to a different mailbox) |
 
-### `weekly_grab.py` 命令行参数（一般用默认即可）
+### `weekly_grab.py` command-line arguments (defaults are usually fine)
 
-| 参数 | 说明 | 默认 |
+| Argument | Description | Default |
 |------|------|------|
-| `--target-count` | 一天要凑满几块 | 读 `.env` 的 `TARGET_COUNT`（默认 4），命令行可覆盖 |
-| `--windows` | 优先时段（按优先级，空格分隔）| `18:00-18:40 18:40-19:20 19:20-20:00 20:00-20:40` |
-| `--fallback` | 兜底时段 | `17:20-18:00` |
-| `--release-time` | 放票时刻 `HH:MM`，到点才抢 | `10:00` |
-| `--max-minutes` | 单次最长尝试（分钟）| `10` |
-| `--venue` / `--activity` | 场馆 / 活动 slug | `finsbury-leisure-centre` / `badminton-40min` |
-| `--headed` | 有头浏览器（默认无头，cron 友好）| 否 |
-| `--no-wait` | 不等放票，立即抢（调试）| — |
-| `--no-email` | 不发邮件 | — |
-| `--target-date` | 覆盖目标日期 `YYYY-MM-DD`（调试）| 自动 = 今天+7 |
-| `--force` | 今天非周三/四/五也运行 | — |
+| `--target-count` | how many to fill in one day | reads `.env`'s `TARGET_COUNT` (default 4); the command line can override |
+| `--windows` | preferred slots (in priority order, space-separated) | `18:00-18:40 18:40-19:20 19:20-20:00 20:00-20:40` |
+| `--fallback` | fallback slots | `17:20-18:00` |
+| `--release-time` | release time `HH:MM`; don't grab until then | `10:00` |
+| `--max-minutes` | maximum time per run (minutes) | `10` |
+| `--venue` / `--activity` | venue / activity slug | `finsbury-leisure-centre` / `badminton-40min` |
+| `--headed` | headed browser (default is headless, cron-friendly) | no |
+| `--no-wait` | don't wait for release time, grab immediately (debugging) | — |
+| `--no-email` | don't send email | — |
+| `--target-date` | override the target date `YYYY-MM-DD` (debugging) | auto = today + 7 |
+| `--force` | run even if today is not Wed/Thu/Fri | — |
 
-### `book.py` 命令行参数（手动版）
+### `book.py` command-line arguments (manual version)
 
-`--venue` `--activity` `--date` `--times`（目标时段，按优先级）`--start-at`（到点开抢）`--interval`（刷新间隔秒）`--max-minutes` `--headless` `--list`（只看可订）`--dry-run`（不真正加购）`--to-payment`（加购后到付款页停下）`--clear-basket`（清空购物车）。
+`--venue` `--activity` `--date` `--times` (target slots, in priority order) `--start-at` (start grabbing at this time) `--interval` (refresh interval in seconds) `--max-minutes` `--headless` `--list` (just view availability) `--dry-run` (don't actually add to basket) `--to-payment` (after adding, stop at the payment page) `--clear-basket` (empty the basket).
 
 ---
 
-## 怎么使用
+## How to use
 
 ```bash
-# 【日常】手动跑一次主力（按真实逻辑，会等放票时刻）
+# [Daily] Run the workhorse manually once (real logic, waits for the release time)
 uv run python weekly_grab.py
 
-# 【调试】有头观察，指定日期、不等放票、只抢 1 个
+# [Debug] Headed observation, specify a date, don't wait for release, grab only 1
 uv run python weekly_grab.py --headed --no-wait --target-date 2026-06-11 --target-count 1
 
-# 改"抢几场"：编辑 .env 里的 TARGET_COUNT，存盘即可（下次运行自动生效）
+# Change "how many to grab": edit TARGET_COUNT in .env and save (takes effect on the next run)
 
-# 看某天可订情况（纯读取，不登录不下单）
+# View availability for a day (read-only, no login or ordering)
 uv run python book.py --date 2026-06-11 --list
 
-# 手动即时抢某几个时段（有头，抢到后窗口保持打开供你付款）
+# Manually grab a few slots on demand (headed; once grabbed, the window stays open for you to pay)
 uv run python book.py --date 2026-06-11 --times "18:00-18:40" "18:40-19:20"
 
-# 清空购物车（清掉未付款的临时占位）
+# Empty the basket (clear the unpaid temporary holds)
 uv run python book.py --clear-basket
 
-# 看运行日志 / 抢场历史
+# View run logs / grab history
 tail -f grab.log
 uv run python -c "import db;[print(r['run_date'],r['run_weekday'],r['target_date'],r['status'],r['added_count']) for r in db.history()]"
 
-# 跑单元测试（纯逻辑，不碰浏览器，秒级）
+# Run unit tests (pure logic, no browser, seconds)
 uv run pytest
 ```
 
-**抢到后付款**：收到"抢到了"邮件 → 打开 <https://bookings.better.org.uk/basket/checkout> → 自己付款（占位会过期，尽快）。
+**Paying after a grab**: receive the "grabbed it" email → open <https://bookings.better.org.uk/basket/checkout> → pay yourself (the hold expires, so do it soon).
 
 ---
 
-## 工作原理 / 可靠性（实测）
+## How it works / reliability (verified in practice)
 
-- by-time 页是 SPA。卡片可订时有 `<span spaces="N">`（N=该时间**可用球场数**）+ `a[href*="/slot/<时间>/<id>"]`；满员单场地显示 `Fully booked`（无锚点）；多场地即使 0 位也保留锚点 → **以 `spaces>0` 判可订**。
-- 点 Book 弹出 "Your selection"，**Add to basket 约 1s 后才可用** → 脚本轮询等可用再点。
-- "Select location" 是 react-select 下拉，默认场地可能是满的（`FULL - Court X`）→ 脚本会自动改选一块不含 FULL 的场地再加购。
-- **单账号同一时间段只能订 1 块场**（订了之后该时段对你 `spaces=0`、锚点消失）→ 只能抢不同时段。
-- 购物车是**账户级、跨会话可见**：cron 无头加购后，你用自己的浏览器登录就能看到并付款。
-- 邮件走 Gmail SMTP（SSL 用 `certifi` 证书，避免 macOS 校验失败）。
+- The by-time page is an SPA. A bookable card has `<span spaces="N">` (N = the number of **available courts** at that time) + `a[href*="/slot/<time>/<id>"]`; a fully-booked single court shows `Fully booked` (no anchor); a multi-court slot keeps its anchor even at 0 spaces → **decide bookable by `spaces>0`**.
+- Clicking Book pops up "Your selection", and **Add to basket becomes available about 1s later** → the script polls until it's available before clicking.
+- "Select location" is a react-select dropdown; the default court may be full (`FULL - Court X`) → the script automatically switches to a court that doesn't contain FULL before adding.
+- **A single account can only book 1 court per time slot** (after booking, that slot's `spaces=0` for you and the anchor disappears) → you can only grab different slots.
+- The basket is **account-level and visible across sessions**: after a headless cron adds, you can log in with your own browser to see it and pay.
+- Email goes via Gmail SMTP (SSL uses `certifi` certs to avoid macOS verification failures).
 
-## 安全边界
+## Safety boundaries
 
-- **永不**点 "Pay … now"、**永不**勾 Terms、**永不**输入支付信息（即使 cron）。付款只由你手动完成。
-- `.env`（账号/邮箱密码）、`bookings.db`、`.browser-profile/`（登录会话）、`shots/`、`grab.log` 都已 gitignore，**不会上传 GitHub**。
+- **Never** clicks "Pay … now", **never** ticks Terms, **never** enters payment info (even under cron). Payment is done only by you, manually.
+- `.env` (account/email passwords), `bookings.db`, `.browser-profile/` (login session), `shots/`, and `grab.log` are all gitignored, **so they won't be uploaded to GitHub**.
 
-## 文件
+## Files
 
-| 文件 | 作用 |
+| File | Purpose |
 |------|------|
-| `DEPLOY.md` | 新机器部署 / cron 上线 一步步指南 |
-| `weekly_grab.py` | 每周自动抢（cron 入口 / 主编排）|
-| `book.py` | 手动版 + 全部 Playwright 复用函数 |
-| `db.py` | SQLite：`weeks`(本周是否搞定，决策依据) + `runs`(运行流水) |
-| `notify.py` | Gmail SMTP 邮件通知 |
-| `bookings.db` | SQLite 数据（自动创建，gitignore）|
-| `tests/test_logic.py` | pytest 纯逻辑单测：`uv run pytest`（不碰浏览器/网络，秒级）|
-| `dev/` | 开发/诊断脚本（`inspect_*` 摸结构、`verify_*` 验规则、`healthcheck` 体检），部署用不到。以模块方式跑：`uv run python -m dev.healthcheck`、`uv run python -m dev.verify_confirmed` |
+| `DEPLOY.md` | step-by-step guide for new-machine deployment / cron go-live |
+| `weekly_grab.py` | weekly auto-grab (cron entry point / main orchestration) |
+| `book.py` | manual version + all reusable Playwright functions |
+| `db.py` | SQLite: `weeks` (whether the week is done, the decision basis) + `runs` (run log) |
+| `notify.py` | Gmail SMTP email notifications |
+| `bookings.db` | SQLite data (created automatically, gitignored) |
+| `tests/test_logic.py` | pytest pure-logic unit tests: `uv run pytest` (no browser/network, seconds) |
+| `dev/` | development/diagnostic scripts (`inspect_*` to probe structure, `verify_*` to verify rules, `healthcheck` for a health check); not needed for deployment. Run them as modules: `uv run python -m dev.healthcheck`, `uv run python -m dev.verify_confirmed` |

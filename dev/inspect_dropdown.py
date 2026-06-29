@@ -1,4 +1,4 @@
-"""探"Select location"下拉：是原生 select 还是自定义？有哪些场地选项、哪些标 FULL？"""
+"""Probe the "Select location" dropdown: is it a native select or custom? What court options exist, and which are marked FULL?"""
 import sys
 from playwright.sync_api import sync_playwright
 import book
@@ -20,27 +20,27 @@ def main():
         page.goto(URL, wait_until="domcontentloaded", timeout=40000)
         page.wait_for_selector("a[href*='/slot/']", timeout=8000)
         if book.slot_anchor(page, SLOT).count() == 0:
-            print("无锚点"); ctx.close(); return
+            print("no anchor"); ctx.close(); return
         book.slot_anchor(page, SLOT).first.click()
         page.wait_for_timeout(4000)
 
         info = page.evaluate(r"""
         () => {
           const out = {selects: [], locationLabelHtml: '', combos: []};
-          // 原生 select
+          // native select
           document.querySelectorAll('select').forEach(s => {
             out.selects.push({
               name: s.name||s.id||'', value: s.value,
               options: [...s.options].map(o => ({value:o.value, text:o.textContent.trim(), disabled:o.disabled}))
             });
           });
-          // "Select location" 附近的控件
+          // controls near "Select location"
           const lab = [...document.querySelectorAll('*')].find(e => /select location/i.test((e.textContent||'')) && e.children.length < 6);
           if (lab) {
             let n = lab; for (let i=0;i<3;i++){ if(n.parentElement) n=n.parentElement; }
             out.locationLabelHtml = n.outerHTML.slice(0, 1500);
           }
-          // 任何含 'Court' 的可点击/选项元素
+          // any clickable/option element containing 'Court'
           document.querySelectorAll('[role=combobox], [role=listbox], [role=option], button, li, div').forEach(e => {
             const t = (e.innerText||'').trim();
             if (/court\s*\d/i.test(t) && t.length < 40) {
@@ -51,14 +51,14 @@ def main():
           return out;
         }
         """)
-        print("=== 原生 select ===")
+        print("=== native select ===")
         for s in info["selects"]:
             print(s)
-        print("\n=== 含 Court 的元素 ===")
+        print("\n=== elements containing Court ===")
         for c in info["combos"]:
             print(c)
-        # 点开 react-select 下拉，列出选项
-        print("\n=== 点开下拉后的选项 ===")
+        # open the react-select dropdown and list the options
+        print("\n=== options after opening the dropdown ===")
         ctrl = page.locator('[class*="LocationSelectionComponent__LocationSelect"]').first
         try:
             ctrl.click(timeout=4000)
@@ -71,7 +71,7 @@ def main():
             for o in opts:
                 print(o)
         except Exception as e:
-            print("点开下拉失败:", e)
+            print("failed to open the dropdown:", e)
         book.shot(page, f"dropdown-{SLOT.replace(':','')}")
         ctx.close()
 

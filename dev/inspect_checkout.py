@@ -1,12 +1,12 @@
-"""探路：真实加购 -> 进购物车 -> 点 Checkout -> dump 结算/付款页结构。
-不点付款、不勾选条款。headed 可见。
+"""Scout: real add-to-basket -> go to basket -> click Checkout -> dump the checkout/payment page structure.
+Does not click pay or tick the terms. Headed (visible).
 
 Run: uv run python inspect_checkout.py [HH:MM-HH:MM]
 """
 import sys
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 
-import book  # 复用 dismiss_cookies / login / add_to_basket 等
+import book  # reuse dismiss_cookies / login / add_to_basket etc.
 
 DATE = "2026-06-03"
 SLOT = sys.argv[1] if len(sys.argv) > 1 else "16:00-16:40"
@@ -39,7 +39,7 @@ def dump(page, label):
     }
     """
     for r in page.evaluate(js):
-        # 过滤页脚常见无关链接
+        # filter out common irrelevant footer links
         if r["href"].startswith("https://www.better.org.uk") or r["href"].startswith("https://www.gll.org"):
             continue
         print(r)
@@ -62,19 +62,19 @@ def main():
         page.goto(URL, wait_until="domcontentloaded", timeout=40000)
         page.wait_for_selector("a[href*='/slot/']", timeout=8000)
 
-        print(f"\n>>> 真实加购 {SLOT}")
+        print(f"\n>>> real add-to-basket {SLOT}")
         ok = book.add_to_basket(page, book.norm_frag(SLOT), dry_run=False)
         print("add_to_basket:", ok)
         page.wait_for_timeout(2500)
         dump(page, "after-add")
 
-        # 找 Checkout / Proceed 按钮
+        # find the Checkout / Proceed button
         for name in ["Checkout", "Proceed to checkout", "Proceed", "Go to basket", "View basket"]:
             loc = page.get_by_role("button", name=name, exact=False)
             if loc.count() == 0:
                 loc = page.get_by_role("link", name=name, exact=False)
             if loc.count() > 0:
-                print(f"\n>>> 点击 '{name}'")
+                print(f"\n>>> clicking '{name}'")
                 try:
                     loc.first.click(timeout=5000)
                     page.wait_for_load_state("domcontentloaded", timeout=20000)
@@ -84,9 +84,9 @@ def main():
                     print("checkout click timeout:", e)
                 break
         else:
-            print("\n!! 没找到 Checkout 按钮，dump 当前页以便排查")
+            print("\n!! No Checkout button found, dumping the current page for troubleshooting")
 
-        print("\n>>> 到此为止（不付款/不勾条款）。浏览器保持打开 60s 供观察 …")
+        print("\n>>> Stopping here (no payment / no ticking the terms). Keeping the browser open for 60s to observe ...")
         page.wait_for_timeout(60000)
         ctx.close()
 

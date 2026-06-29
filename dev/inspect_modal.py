@@ -1,4 +1,4 @@
-"""打开某时段的 'Your selection' 弹窗并 dump 其内容（不加购）。
+"""Open the 'Your selection' popup for a slot and dump its contents (without adding to basket).
 Run: uv run python inspect_modal.py 16:40-17:20
 """
 import sys
@@ -28,9 +28,9 @@ def main():
         print("anchor count:", book.slot_anchor(page, frag).count())
         a.scroll_into_view_if_needed()
         a.click()
-        page.wait_for_timeout(4000)  # 等弹窗 + 转圈加载完
+        page.wait_for_timeout(4000)  # wait for the popup + spinner to finish loading
 
-        # 找弹窗容器：含 'Your selection' 的最近祖先
+        # find the popup container: the nearest ancestor containing 'Your selection'
         print("\n=== MODAL TEXT ===")
         try:
             print(page.get_by_text("Your selection", exact=False).first

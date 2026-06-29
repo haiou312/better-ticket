@@ -1,6 +1,7 @@
-"""验证：同一账户能否在同一时间订多块场？
-做法：清空购物车 → 对一个有多块空场、且用户当天没预订的时间，连加 2 次，看 basket 是否变成 2 件不同 court。
-随后清空购物车（不付款）。
+"""Verify: can the same account book multiple courts at the same time?
+Approach: empty the basket -> for a time with multiple free courts where the user has no booking that day,
+add twice in a row and see whether the basket becomes 2 items with different courts.
+Then empty the basket (no payment).
 Run: uv run python verify_multicourt.py [DATE] [SLOT]
 """
 import sys
@@ -22,32 +23,32 @@ def main():
         u, pw = book.get_credentials()
         book.login(page, u, pw)
 
-        book.clear_basket(page)  # 干净开始
+        book.clear_basket(page)  # start clean
 
         page.goto(URL, wait_until="domcontentloaded", timeout=40000)
         page.wait_for_selector("a[href*='/slot/']", timeout=8000)
         card = {c["time"]: c for c in book.read_cards(page)}.get(SLOT)
-        print(f"{SLOT} 卡片: {card}")
-        print(f"basket_count 开始: {book.basket_count(page)}")
+        print(f"{SLOT} card: {card}")
+        print(f"basket_count at start: {book.basket_count(page)}")
 
-        print("\n>>> 第 1 次加购")
+        print("\n>>> 1st add to basket")
         ok1 = book.add_one_court(page, SLOT)
         print("ok1:", ok1, "| basket_count:", book.basket_count(page))
 
         page.goto(URL, wait_until="domcontentloaded", timeout=40000)
         page.wait_for_selector("a[href*='/slot/']", timeout=8000)
         card2 = {c["time"]: c for c in book.read_cards(page)}.get(SLOT)
-        print(f"加购后 {SLOT} 卡片: {card2}  (anchor 还在? {book.slot_anchor(page, SLOT).count()>0})")
+        print(f"{SLOT} card after adding: {card2}  (anchor still there? {book.slot_anchor(page, SLOT).count()>0})")
 
-        print("\n>>> 第 2 次加购（同一时间）")
+        print("\n>>> 2nd add to basket (same time)")
         ok2 = book.add_one_court(page, SLOT)
         print("ok2:", ok2, "| basket_count:", book.basket_count(page))
 
-        print("\n>>> 购物车明细:")
+        print("\n>>> basket details:")
         for it in book.read_basket(page):
             print("   ", it)
 
-        print("\n>>> 清空购物车")
+        print("\n>>> emptying the basket")
         book.clear_basket(page)
         ctx.close()
 

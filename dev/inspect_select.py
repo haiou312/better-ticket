@@ -1,4 +1,4 @@
-"""只读：打开某时段弹窗，抓 'Select location' 下拉框结构 + 选项 + add-to-basket 何时可用。"""
+"""Read-only: open a slot popup and capture the 'Select location' dropdown structure + options + when add-to-basket becomes available."""
 import sys
 from playwright.sync_api import sync_playwright
 import book
@@ -25,11 +25,11 @@ def main():
         cards = {c["time"]: c for c in book.read_cards(page)}
         print(f"{frag} card:", cards.get(frag))
         if book.slot_anchor(page, frag).count() == 0:
-            print("该时段没有可订锚点（满员或不可订）")
+            print("this slot has no bookable anchor (fully booked or not bookable)")
             ctx.close(); return
         book.slot_anchor(page, frag).first.click()
 
-        # 观察 add-to-basket 何时从 disabled 变 enabled
+        # observe when add-to-basket goes from disabled to enabled
         for i in range(12):
             page.wait_for_timeout(500)
             info = page.evaluate(r"""

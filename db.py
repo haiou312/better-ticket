@@ -1,9 +1,10 @@
-"""SQLite —— 抢场状态与历史。
+"""SQLite -- grab state and history.
 
-设计要点（按用户最终要求）：
-- 判断"本周是否已搞定"以**数据库**为准（不看账户）：脚本一旦成功把 4 个加进购物车，
-  就把该周标记 secured=1；后面的天读 DB 看到 secured 就跳过、不再抢。
-- `weeks` 表：每周一行（决策依据）。`runs` 表：每次运行一行（流水/排查）。
+Design points (per the user's final requirements):
+- Whether "the week is already done" is decided by the **database** (not the account): once the
+  script successfully adds 4 to the basket, it marks that week secured=1; later days read the DB
+  and skip if they see secured, no more grabbing.
+- The `weeks` table: one row per week (the decision basis). The `runs` table: one row per run (log/troubleshooting).
 """
 import datetime as dt
 import json
@@ -14,21 +15,21 @@ DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bookings.db"
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS weeks (
-    week_key          TEXT PRIMARY KEY,  -- 目标日所在 ISO 周，如 '2026-W25'
-    secured           INTEGER NOT NULL,  -- 1=本周已搞定一整天的4个；0=未搞定
-    secured_date      TEXT,              -- 锁定哪天 YYYY-MM-DD
-    secured_slots_json TEXT,             -- 锁定的4个时段 [{start,end,court}]
+    week_key          TEXT PRIMARY KEY,  -- the ISO week the target date falls in, e.g. '2026-W25'
+    secured           INTEGER NOT NULL,  -- 1=this week's full set of 4 for a single day is done; 0=not done
+    secured_date      TEXT,              -- which day was locked in, YYYY-MM-DD
+    secured_slots_json TEXT,             -- the 4 locked-in slots [{start,end,court}]
     status            TEXT NOT NULL,     -- secured / given_up
     updated_at        TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS runs (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
     week_key         TEXT NOT NULL,
-    target_date      TEXT NOT NULL,   -- 目标日 YYYY-MM-DD（运行日+7）
-    run_date         TEXT NOT NULL,   -- 运行日 YYYY-MM-DD
+    target_date      TEXT NOT NULL,   -- target date YYYY-MM-DD (run day + 7)
+    run_date         TEXT NOT NULL,   -- run date YYYY-MM-DD
     run_weekday      TEXT NOT NULL,   -- Mon..Sun
-    added_count      INTEGER NOT NULL,-- 本次加进购物车的块数（成功=4；失败已清空记原始抢到数）
-    added_slots_json TEXT NOT NULL,   -- 本次涉及的时段 [{start,end,court}]
+    added_count      INTEGER NOT NULL,-- courts added to the basket this time (success=4; on failure, cleared but records the original grabbed count)
+    added_slots_json TEXT NOT NULL,   -- the slots involved this time [{start,end,court}]
     status           TEXT NOT NULL,   -- secured / partial / given_up / skipped / error
     created_at       TEXT NOT NULL
 );
@@ -43,12 +44,13 @@ def connect(db_path: str = DB_PATH) -> sqlite3.Connection:
 
 
 def week_key_of(target_date: dt.date) -> str:
-    """目标日所在 ISO 周的标识，如 '2026-W25'。周三/四/五的 +7 都落在同一周 → 同一 key。"""
+    """The identifier of the ISO week the target date falls in, e.g. '2026-W25'. Wed/Thu/Fri +7 all
+    land in the same week -> the same key."""
     iso = target_date.isocalendar()  # (ISO year, ISO week, ISO weekday)
     return f"{iso[0]}-W{iso[1]:02d}"
 
 
-# ---- 决策依据：weeks 表 ----
+# ---- decision basis: weeks table ----
 
 def get_week(week_key: str, db_path: str = DB_PATH) -> dict | None:
     with connect(db_path) as conn:
@@ -57,7 +59,7 @@ def get_week(week_key: str, db_path: str = DB_PATH) -> dict | None:
 
 
 def is_week_secured(week_key: str, db_path: str = DB_PATH) -> bool:
-    """本周是否已搞定（已成功锁定一整天的 4 个）。决策只看这个。"""
+    """Whether the week is already done (a full set of 4 for one day has been successfully locked in). The decision looks only at this."""
     wk = get_week(week_key, db_path)
     return bool(wk and wk["secured"] == 1)
 
@@ -78,7 +80,7 @@ def mark_week_secured(week_key, secured_date, slots, db_path: str = DB_PATH) -> 
 
 
 def mark_week_given_up(week_key, db_path: str = DB_PATH) -> None:
-    """周五仍没搞定 → 本周放弃（不覆盖已 secured 的周）。"""
+    """Still not done by Friday -> give up for the week (does not overwrite an already-secured week)."""
     now = dt.datetime.now().isoformat(timespec="seconds")
     with connect(db_path) as conn:
         existing = conn.execute("SELECT secured FROM weeks WHERE week_key=?",
@@ -94,7 +96,7 @@ def mark_week_given_up(week_key, db_path: str = DB_PATH) -> None:
         )
 
 
-# ---- 流水：runs 表 ----
+# ---- log: runs table ----
 
 def record_run(week_key, target_date, run_date, run_weekday,
                added_count, added_slots, status, db_path: str = DB_PATH) -> int:

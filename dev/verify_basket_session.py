@@ -1,7 +1,7 @@
-"""验证假设①：购物车是否账户级、跨会话可见。
-1) 持久会话清空购物车 → 加 1 块（Jun 10 16:00，窗口外、临时占用）。
-2) 全新（无 profile）会话登录 → 读购物车，看那 1 块是否可见。
-3) 持久会话清空购物车。
+"""Verify hypothesis (1): is the basket account-level and visible across sessions.
+1) Persistent session empties the basket -> add 1 court (Jun 10 16:00, out of window, a temporary hold).
+2) A brand-new (no profile) session logs in -> read the basket, see whether that 1 court is visible.
+3) Persistent session empties the basket.
 """
 from playwright.sync_api import sync_playwright
 import book
@@ -15,7 +15,7 @@ def main():
     with sync_playwright() as p:
         u, pw = book.get_credentials()
 
-        # --- 会话 A：持久 profile，加购 ---
+        # --- Session A: persistent profile, add to basket ---
         a = p.chromium.launch_persistent_context(book.USER_DATA_DIR, headless=True,
                                                  viewport={"width": 1280, "height": 900})
         pa = a.pages[0] if a.pages else a.new_page()
@@ -26,9 +26,9 @@ def main():
         pa.goto(URL, wait_until="domcontentloaded", timeout=40000)
         pa.wait_for_selector("a[href*='/slot/']", timeout=8000)
         okA = book.add_one_court(pa, book.norm_frag(SLOT))
-        print(f"[A] 加购 {SLOT}: {okA} | A 会话购物车: {book.read_basket(pa)}")
+        print(f"[A] add to basket {SLOT}: {okA} | session A basket: {book.read_basket(pa)}")
 
-        # --- 会话 B：全新 context（无 cookie），独立登录，看购物车 ---
+        # --- Session B: brand-new context (no cookies), independent login, view basket ---
         b_browser = p.chromium.launch(headless=True)
         b = b_browser.new_context(viewport={"width": 1280, "height": 900})
         pb = b.new_page()
@@ -36,11 +36,11 @@ def main():
         book.dismiss_cookies(pb)
         book.login(pb, u, pw)
         items_b = book.read_basket(pb)
-        print(f"[B] 全新会话登录后购物车: {items_b}")
-        print(f"\n>>> 结论：购物车{'【账户级，跨会话可见】✅' if items_b else '【仅本会话可见，跨会话不可见】❌'}")
+        print(f"[B] basket after logging in to a brand-new session: {items_b}")
+        print(f"\n>>> Conclusion: the basket is {'[account-level, visible across sessions] ✅' if items_b else '[only visible in this session, not across sessions] ❌'}")
         b_browser.close()
 
-        # --- 清理 ---
+        # --- cleanup ---
         book.clear_basket(pa)
         a.close()
 

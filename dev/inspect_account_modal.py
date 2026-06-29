@@ -1,5 +1,5 @@
-"""只读探测：(A) My account 已确认预订页结构；(B) 时段弹窗如何选场/加购。
-不加购、不下单。
+"""Read-only probe: (A) the structure of the My account confirmed-bookings page; (B) how the slot popup selects a court / adds to basket.
+Does not add to basket or place an order.
 Run: uv run python inspect_account_modal.py [SLOT]
 """
 import sys
@@ -77,7 +77,7 @@ def main():
         frag = book.norm_frag(SLOT)
         print("slot:", frag, "anchor count:", book.slot_anchor(page, frag).count())
         book.slot_anchor(page, frag).first.click()
-        page.wait_for_timeout(5000)  # 等弹窗 + 场地加载
+        page.wait_for_timeout(5000)  # wait for the popup + courts to load
         print("--- MODAL TEXT ---")
         try:
             print(page.get_by_text("Your selection", exact=False).first.evaluate(
