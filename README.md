@@ -135,4 +135,4 @@ uv run pytest
 | `notify.py` | Gmail SMTP 邮件通知 |
 | `bookings.db` | SQLite 数据（自动创建，gitignore）|
 | `tests/test_logic.py` | pytest 纯逻辑单测：`uv run pytest`（不碰浏览器/网络，秒级）|
-| `inspect_*.py` / `verify_*.py` | 开发期探测/验证脚本（部署用不到；`verify_confirmed.py` 自检时有用）|
+| `dev/` | 开发/诊断脚本（`inspect_*` 摸结构、`verify_*` 验规则、`healthcheck` 体检），部署用不到。以模块方式跑：`uv run python -m dev.healthcheck`、`uv run python -m dev.verify_confirmed` |

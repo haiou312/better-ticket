@@ -94,7 +94,7 @@ date '+%Z %z'        # 看到 GMT/+0000 或 BST/+0100 即对
 ## 步骤 6 · 上线前自检（不下单、不花钱）
 ```bash
 # 6.1 登录 + 读你账户已确认预订（验证账号密码 + 网络，纯读取不下单）
-uv run python verify_confirmed.py
+uv run python -m dev.verify_confirmed
 
 # 6.2 看某个未来日期的可订情况（纯读取）
 uv run python book.py --date <某未来日期 YYYY-MM-DD> --list
@@ -186,7 +186,7 @@ rm -f bookings.db        # 清掉测试记录，正式从干净开始
 ## 安全与隐私
 - 脚本**永不**自动付款、永不勾选条款、永不输入支付信息。付款只由你手动完成。
 - `.env`（账号密码、邮箱密码）、`bookings.db`、`.browser-profile/`（登录会话）**都不会上传 GitHub**（已在 `.gitignore`）。新机器需重新建 `.env` 并首次登录。
-- 仓库里的 `inspect_*.py` / `verify_*.py` 是开发期探测/验证脚本，部署用不到，可保留也可删除（`verify_confirmed.py` 在步骤 6 自检时有用）。
+- 开发/诊断脚本都在 `dev/`（`inspect_*` / `verify_*` / `healthcheck`），部署用不到。需要时以模块方式跑，例如 `uv run python -m dev.verify_confirmed`、`uv run python -m dev.healthcheck 2026-07-10`。
 
 ---
 

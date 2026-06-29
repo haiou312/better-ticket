@@ -1,7 +1,7 @@
 [project]
 name = "better-ticket"
 version = "0.1.0"
-description = "自动抢 Better 羽毛球场（Playwright + cron）"
+description = "Auto-grab Better badminton courts (Playwright + cron)"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
