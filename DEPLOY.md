@@ -101,8 +101,12 @@ uv run python book.py --date <some future date YYYY-MM-DD> --list
 
 # 6.3 Send a test email (check the EMAIL_TO inbox/spam to confirm receipt)
 uv run python notify.py
+
+# 6.4 (optional) Verify the fast API path end-to-end: it ADDS one court then CLEARS it
+#     (proves the bearer token, occurrence-id lookup, and POST /cart/add all work).
+uv run python -m dev.verify_api <some future date within ~6 days, YYYY-MM-DD>
 ```
-If all three are fine, you're ready to go live.
+If these are fine, you're ready to go live.
 
 ---
 
@@ -186,7 +190,7 @@ rm -f bookings.db        # clear the test records to start formally from clean
 ## Security & privacy
 - The script **never** auto-pays, never ticks the terms, never enters payment info. Payment is done only by you, manually.
 - `.env` (account password, email password), `bookings.db`, and `.browser-profile/` (login session) **will not be uploaded to GitHub** (already in `.gitignore`). A new machine needs to recreate `.env` and log in for the first time.
-- Development/diagnostic scripts are all in `dev/` (`inspect_*` / `verify_*` / `healthcheck`); not needed for deployment. Run them as modules when needed, e.g. `uv run python -m dev.verify_confirmed`, `uv run python -m dev.healthcheck 2026-07-10`.
+- Development/diagnostic scripts are all in `dev/` (`inspect_*` / `verify_*` / `healthcheck`; plus `sniff_api` / `sniff_cart` that reverse-engineered the backend API, `verify_api` to test the fast path with a real add+clear, and `time_poll` to measure poll latency); not needed for deployment. Run them as modules when needed, e.g. `uv run python -m dev.verify_confirmed`, `uv run python -m dev.verify_api 2026-07-10`.
 
 ---
 

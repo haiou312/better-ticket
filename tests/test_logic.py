@@ -8,6 +8,7 @@ import datetime as dt
 
 import pytest
 
+import api
 import book
 import db
 import weekly_grab as w
@@ -278,3 +279,70 @@ def test_merge_court_info():
     out = w.merge_court_info(added, basket)
     assert out[0]["court"] == "Court 2"
     assert out[1]["court"] == "Court 5"
+
+
+# ---------------- api.py parsers (fixtures mirror the real backend responses) ----------------
+
+def _times_row(start, end, ck, spaces, status):
+    return {"starts_at": {"format_24_hour": start}, "ends_at": {"format_24_hour": end},
+            "composite_key": ck, "spaces": spaces, "action_to_show": {"status": status}}
+
+
+def test_parse_times():
+    payload = {"data": [
+        _times_row("09:20", "10:00", "e9d2f29d", 3, "BOOK"),
+        _times_row("10:00", "10:40", "0f641f0f", 0, "FULL"),
+        _times_row("10:40", "11:20", "74bc79db", 2, "WAITING_LIST"),  # spaces>0 but not BOOK
+    ]}
+    rows = api.parse_times(payload)
+    assert rows[0] == {"start": "09:20", "end": "10:00", "frag": "09:20-10:00",
+                       "composite_key": "e9d2f29d", "spaces": 3, "bookable": True}
+    assert rows[1]["bookable"] is False           # 0 spaces
+    assert rows[2]["bookable"] is False           # status not BOOK
+    assert api.parse_times({}) == [] and api.parse_times(None) == []
+
+
+def _slot(cid, court_id, court, status, spaces, poid=2834):
+    return {"id": cid, "pricing_option_id": poid,
+            "location": {"id": court_id, "name": court},
+            "action_to_show": {"status": status}, "spaces": spaces, "restriction_ids": []}
+
+
+def test_parse_slots():
+    payload = {"data": [
+        _slot("AQ1", "2587", "Court 1, Finsbury Leisure Centre", "FULL", 0),
+        _slot("AQ3", "2589", "Court 3, Finsbury Leisure Centre", "BOOK", 1),
+    ]}
+    courts = api.parse_slots(payload)
+    assert courts[0]["bookable"] is False and courts[0]["court_id"] == "2587"
+    assert courts[1] == {"id": "AQ3", "pricing_option_id": 2834, "court": "Court 3, Finsbury Leisure Centre",
+                         "court_id": "2589", "restriction_ids": [], "bookable": True}
+    assert api.parse_slots({}) == []
+
+
+# ---------------- api fast-path slot selection (priority + filter + truncate) ----------------
+
+def _trow(bookable):
+    return {"bookable": bookable, "spaces": 1 if bookable else 0, "composite_key": "k"}
+
+
+def test_select_to_grab_api():
+    rows = {
+        "18:00-18:40": _trow(False),              # not bookable -> skip
+        "18:40-19:20": _trow(True),               # already grabbed -> skip
+        "19:20-20:00": _trow(True),               # ✓
+        "20:00-20:40": _trow(True),               # ✓
+        "17:20-18:00": _trow(True),               # ✓ (fallback)
+    }
+    assert w.select_to_grab_api(rows, CANDS, {"18:40"}, 2) == ["19:20-20:00", "20:00-20:40"]
+    assert w.select_to_grab_api(rows, CANDS, set(), 0) == []
+    assert w.select_to_grab_api({}, CANDS, set(), 4) == []   # nothing bookable
+
+
+# ---------------- pre-release lead ----------------
+
+def test_release_with_lead():
+    assert w._release_with_lead("22:00", 3) == "21:59:57"
+    assert w._release_with_lead("22:00:00", 3) == "21:59:57"
+    assert w._release_with_lead("10:00", 0) == "10:00:00"
+    assert w._release_with_lead("bogus", 3) == "bogus"   # unparseable -> unchanged

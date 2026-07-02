@@ -34,12 +34,18 @@ import time
 from dotenv import load_dotenv
 from playwright.sync_api import Error as PWError, sync_playwright
 
+import api
 import book
 import db
 import notify
 
 DEFAULT_WINDOWS = ["18:00-18:40", "18:40-19:20", "19:20-20:00", "20:00-20:40"]
 DEFAULT_FALLBACK = ["17:20-18:00"]
+API_POLL_GAP = 0.1   # seconds between availability polls on the fast API path (the /v2/times
+                     # call itself is ~1.5s, so this gap is just breathing room, not the cadence)
+PRE_RELEASE_LEAD = 3  # start polling this many seconds BEFORE release so a poll straddles the
+                      # exact release instant (its response lands with the freshly-released slots)
+                      # instead of the first poll firing cold at release+0.
 WD_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 _WD_IDX = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
 DEFAULT_RUN_DAYS = {2, 3, 4}  # Wed/Thu/Fri
@@ -63,6 +69,20 @@ def _env_run_days() -> set:
 
 def _fmt_days(days) -> str:
     return ",".join(WD_NAMES[d] for d in sorted(days))
+
+
+def _release_with_lead(release_time: str, lead_sec: int) -> str:
+    """Shift 'HH:MM'/'HH:MM:SS' earlier by lead_sec -> 'HH:MM:SS'. Pure function (unit-testable).
+    Used so grabbing starts a few seconds before release and a poll straddles the release instant."""
+    for fmt in ("%H:%M:%S", "%H:%M"):
+        try:
+            t = dt.datetime.strptime(release_time, fmt)
+        except ValueError:
+            continue
+        shifted = (dt.datetime(2000, 1, 1, t.hour, t.minute, t.second)
+                   - dt.timedelta(seconds=lead_sec))
+        return shifted.strftime("%H:%M:%S")
+    return release_time  # unparseable -> leave as-is (wait_until will handle/err)
 
 
 def compute_target_date(today: dt.date, override: str = None) -> dt.date:
@@ -148,6 +168,9 @@ def main():
             args=["--disable-blink-features=AutomationControlled"],
         )
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        # install the token interceptor BEFORE any navigation so it catches the SPA's
+        # own authed requests (during page load + login); that is where the bearer comes from.
+        sess = api.Session(page, args.venue, args.activity)
         added = []
         status = "error"
         try:
@@ -157,12 +180,25 @@ def main():
             user, pw = book.get_credentials()
             book.login(page, user, pw)
 
-            # (2) wait for the release time
+            # ready the fast API path (bearer + membership_user_id). If the token was not
+            # captured yet, nudge the SPA with one reload and retry.
+            if not sess.ready(timeout_ms=6000):
+                try:
+                    page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                except PWError:
+                    pass
+                sess.ready(timeout_ms=6000)
+            if sess.token and sess.membership_user_id:
+                book.log(f"⚡ API fast path ready (membership_user_id={sess.membership_user_id})")
+            else:
+                book.log("⚠️ API fast path unavailable (no bearer/membership) -> using the slower UI path")
+
+            # (2) wait until just before the release time (lead so a poll straddles the instant)
             if not args.no_wait:
-                book.wait_until(args.release_time)
+                book.wait_until(_release_with_lead(args.release_time, PRE_RELEASE_LEAD))
 
             # (3) all-or-nothing grab
-            added = grab_day(page, url, candidates, args.target_count, args)
+            added = grab_day(page, url, target_iso, candidates, args.target_count, args, sess)
             got = len(added)
             status = decide_outcome(got, args.target_count, is_last)
 
@@ -217,15 +253,58 @@ def main():
             ctx.close()
 
 
-def grab_day(page, url, candidates, target_count, args) -> list:
+def grab_day(page, url, date, candidates, target_count, args, sess=None) -> list:
     """Grab target_count different slots on the target day all-or-nothing (one court per slot).
 
-    Return the list of slots successfully added to the basket [{start,end,court}]; only
-    len==target_count counts as success. Refresh repeatedly within max_minutes; grab by priority
-    and stop once filled.
+    Dispatcher: prefer the fast API path (poll /v2/times, POST /cart/add -- ~10x faster than
+    reloading + clicking, so it catches slots that flicker in and out between page reloads).
+    If the API session isn't ready, or it can't fully fill within the time left, fall back to
+    the slower UI path to top up. Returns [{start,end,court}]; only len==target_count is success.
     """
     added = []
     deadline = time.time() + args.max_minutes * 60
+    api_ready = bool(sess and sess.token and sess.membership_user_id)
+
+    if api_ready:
+        added = _grab_via_api(sess, date, candidates, target_count, args, added, deadline)
+
+    if len(added) < target_count and time.time() < deadline:
+        if api_ready:
+            book.log(f"↩ API path filled {len(added)}/{target_count}; "
+                     f"falling back to the UI path for the remainder")
+        added = _grab_via_ui(page, url, candidates, target_count, args, added, deadline)
+    return added
+
+
+def _grab_via_api(sess, date, candidates, target_count, args, added, deadline) -> list:
+    """Fast path: poll /v2/times and grab via POST /cart/add. Mutates+returns `added`."""
+    attempt = 0
+    while len(added) < target_count and time.time() < deadline:
+        attempt += 1
+        rows = {r["frag"]: r for r in sess.times(date)}
+        got_starts = {a["start"] for a in added}
+        to_try = select_to_grab_api(rows, candidates, got_starts, target_count - len(added))
+        book.log(f"[api] attempt #{attempt} grabbed {len(added)}/{target_count}; "
+                 f"bookable this round: {[book.pretty(f) for f in to_try] or 'none'}")
+        progressed = False
+        for frag in to_try:  # by priority, filtered, truncated to the remaining count
+            if len(added) >= target_count:
+                break
+            court = sess.grab_one(date, rows[frag])
+            if court:
+                added.append({"start": frag.split("-")[0], "end": frag.split("-")[1],
+                              "court": court.get("court", "")})
+                book.log(f"  ⚡ grabbed {book.pretty(frag)} -> {court.get('court', '')}")
+                progressed = True
+        if len(added) >= target_count:
+            break
+        if not progressed:
+            time.sleep(API_POLL_GAP)  # nothing bookable yet -> poll again fast (slots released gradually at 22:00)
+    return added
+
+
+def _grab_via_ui(page, url, candidates, target_count, args, added, deadline) -> list:
+    """Fallback path: reload the by-time page and click through the UI. Mutates+returns `added`."""
     attempt = 0
     while len(added) < target_count and time.time() < deadline:
         attempt += 1
@@ -236,14 +315,14 @@ def grab_day(page, url, candidates, target_count, args) -> list:
             except PWError:
                 pass
         except PWError as e:
-            book.log(f"attempt #{attempt} failed to load: {e}")
+            book.log(f"[ui] attempt #{attempt} failed to load: {e}")
             time.sleep(args.interval)
             continue
 
         cards = {c["time"]: c for c in book.read_cards(page)}
         got_starts = {a["start"] for a in added}
         to_try = select_to_grab(cards, candidates, got_starts, target_count - len(added))
-        book.log(f"attempt #{attempt} grabbed {len(added)}/{target_count}; "
+        book.log(f"[ui] attempt #{attempt} grabbed {len(added)}/{target_count}; "
                  f"bookable this round: {[book.pretty(f) for f in to_try] or 'none'}")
 
         progressed = False
@@ -260,6 +339,22 @@ def grab_day(page, url, candidates, target_count, args) -> list:
         if not progressed:
             time.sleep(args.interval)  # no progress this round, wait a bit and refresh (slots at 22:00 may be released gradually)
     return added
+
+
+def select_to_grab_api(rows: dict, candidates: list, got_starts: set, need: int) -> list:
+    """Pure function (unit-testable): from the API times map, pick slots worth grabbing this
+    round, by priority (at most need). Skip start times already grabbed and non-bookable rows.
+    rows = {frag: {bookable, spaces, composite_key, ...}} from api.parse_times."""
+    out = []
+    for frag in candidates:
+        if len(out) >= max(0, need):
+            break
+        if frag.split("-")[0] in got_starts:
+            continue
+        r = rows.get(frag)
+        if r and r.get("bookable"):
+            out.append(frag)
+    return out
 
 
 def select_to_grab(cards: dict, candidates: list, got_starts: set, need: int) -> list:

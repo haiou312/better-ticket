@@ -112,6 +112,7 @@ uv run pytest
 
 ## How it works / reliability (verified in practice)
 
+- **Fast path (default, `api.py`)**: the by-time page is a React SPA backed by a REST API at `better-admin.org.uk`. `weekly_grab` drives that API directly — it captures the SPA's bearer token off its own requests, polls `GET /v2/times` for availability (one call returns every time slot's free-space count), and claims a court with `GET /v2/slots` (per-court occurrence ids) + `POST /cart/add`. This skips the ~2s page reload and the multi-second click→modal→enable→add UI dance, so it claims a slot in ~1s instead of 3–5s — the difference between winning and losing to bots at 22:00. It also starts polling a few seconds before release so a poll straddles the exact release instant. If the API session can't be readied (no token/membership), it automatically falls back to the UI path below.
 - The by-time page is an SPA. A bookable card has `<span spaces="N">` (N = the number of **available courts** at that time) + `a[href*="/slot/<time>/<id>"]`; a fully-booked single court shows `Fully booked` (no anchor); a multi-court slot keeps its anchor even at 0 spaces → **decide bookable by `spaces>0`**.
 - Clicking Book pops up "Your selection", and **Add to basket becomes available about 1s later** → the script polls until it's available before clicking.
 - "Select location" is a react-select dropdown; the default court may be full (`FULL - Court X`) → the script automatically switches to a court that doesn't contain FULL before adding.
@@ -130,7 +131,8 @@ uv run pytest
 |------|------|
 | `DEPLOY.md` | step-by-step guide for new-machine deployment / cron go-live |
 | `weekly_grab.py` | weekly auto-grab (cron entry point / main orchestration) |
-| `book.py` | manual version + all reusable Playwright functions |
+| `api.py` | **fast path**: drives the Better backend REST API directly (poll `/v2/times`, POST `/cart/add`) instead of reloading + clicking — much faster to claim a slot |
+| `book.py` | manual version + all reusable Playwright functions (also the UI fallback path) |
 | `db.py` | SQLite: `weeks` (whether the week is done, the decision basis) + `runs` (run log) |
 | `notify.py` | Gmail SMTP email notifications |
 | `bookings.db` | SQLite data (created automatically, gitignored) |
