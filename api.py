@@ -23,10 +23,17 @@ never checks out. Payment stays manual, same red line as the rest of the project
 """
 import datetime as dt
 import json
+from concurrent.futures import ThreadPoolExecutor
 
+import httpx
 from playwright.sync_api import Error as PWError
 
 ADMIN = "https://better-admin.org.uk/api"
+# Fallback browser UA if we can't read the real one off the page. The activities endpoints
+# 403 a non-browser User-Agent (WAF filter), so httpx MUST send a browser-like UA. Cookies are
+# NOT needed -- bearer + Origin/Referer + a browser UA is sufficient (verified 2026-07-02).
+DEFAULT_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
 # The SPA origin. The activities endpoints (/v2/times, /v2/slots, /cart/*) 404 unless the
 # request carries these -- they gate on request origin, not just the bearer. (/auth/user
 # does not, which is why account lookup worked before we added them.) page.request does NOT
@@ -99,6 +106,8 @@ class Session:
         self.token = None
         self.membership_user_id = None
         self.user_id = None
+        self.user_agent = None
+        self._http = None  # httpx client for the parallel/batch hot path (built in ready())
         page.on("request", self._intercept_token)
 
     def _intercept_token(self, req) -> None:
@@ -120,15 +129,40 @@ class Session:
         return h
 
     def ready(self, timeout_ms: int = 8000) -> bool:
-        """Wait until the bearer is captured, then fetch membership_user_id. Returns readiness."""
+        """Wait until the bearer is captured, then grab the browser UA + membership_user_id
+        and build the httpx client for the hot path. Returns readiness."""
         deadline = dt.datetime.now() + dt.timedelta(milliseconds=timeout_ms)
         while self.token is None and dt.datetime.now() < deadline:
             self.page.wait_for_timeout(150)
         if self.token is None:
             return False
+        if self.user_agent is None:
+            try:
+                self.user_agent = self.page.evaluate("() => navigator.userAgent")
+            except PWError:
+                self.user_agent = DEFAULT_UA
         if self.membership_user_id is None:
             self._load_account()
+        self._ensure_http()
         return self.membership_user_id is not None
+
+    def _ensure_http(self):
+        """Lazily build a pooled httpx client carrying bearer + Origin/Referer + browser UA
+        (the combo the WAF accepts; no cookies needed). Shared across threads (httpx is
+        thread-safe), so parallel /v2/slots reads reuse one connection pool."""
+        if self._http is None and self.token:
+            self._http = httpx.Client(
+                timeout=15,
+                headers={"Authorization": f"Bearer {self.token}",
+                         "Origin": SPA_ORIGIN, "Referer": SPA_ORIGIN + "/",
+                         "Accept": "application/json",
+                         "User-Agent": self.user_agent or DEFAULT_UA})
+        return self._http
+
+    def close(self):
+        if self._http is not None:
+            self._http.close()
+            self._http = None
 
     def _load_account(self) -> None:
         try:
@@ -217,3 +251,57 @@ class Session:
             if self.add(c) and self.cart_item_count() > before:
                 return c
         return None
+
+    # ---- batch/parallel hot path (httpx; ~1s to grab all 4) ----
+
+    def slots_many(self, date: str, frags: list) -> dict:
+        """Fetch /v2/slots for several time frags IN PARALLEL. Returns {frag: [court, ...]}.
+        No composite_key needed. Reads don't conflict, so we fan them out over threads -> the
+        whole read phase is ~one round-trip instead of N sequential ones. {} on failure/empty."""
+        http = self._ensure_http()
+        if not (http and frags):
+            return {}
+
+        def one(frag):
+            s, e = frag.split("-")
+            url = (f"{ADMIN}/activities/venue/{self.venue}/activity/{self.activity}"
+                   f"/v2/slots?date={date}&start_time={s}&end_time={e}")  # no composite_key
+            try:
+                r = http.get(url)
+                return frag, (parse_slots(r.json()) if r.is_success else [])
+            except (httpx.HTTPError, ValueError):
+                return frag, []
+
+        with ThreadPoolExecutor(max_workers=min(8, len(frags))) as ex:
+            return dict(ex.map(one, frags))
+
+    def add_batch(self, courts: list):
+        """Add several courts (different time slots) in ONE POST /cart/add. Returns
+        (ok: bool, item_count: int). Batch is the ONLY safe way to add many at once --
+        firing concurrent separate POSTs races the cart's optimistic lock (409 Conflict,
+        dropped items). The POST response is the full cart, so item_count is the confirmation."""
+        http = self._ensure_http()
+        if not (http and self.membership_user_id and courts):
+            return False, 0
+        body = {
+            "items": [{
+                "id": c["id"],
+                "type": "purchasableOccurrence",
+                "pricing_option_id": c.get("pricing_option_id"),
+                "apply_benefit": True,
+                "activity_restriction_ids": c.get("restriction_ids") or [],
+            } for c in courts],
+            "membership_user_id": self.membership_user_id,
+            "selected_user_id": None,
+        }
+        try:
+            r = http.post(f"{ADMIN}/activities/cart/add",
+                          headers={"Content-Type": "application/json"}, json=body)
+            cnt = 0
+            try:
+                cnt = int((r.json() or {}).get("data", {}).get("item_count", 0))
+            except (ValueError, TypeError, AttributeError):
+                pass
+            return r.is_success, cnt
+        except httpx.HTTPError:
+            return False, 0

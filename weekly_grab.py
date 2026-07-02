@@ -193,6 +193,13 @@ def main():
             else:
                 book.log("⚠️ API fast path unavailable (no bearer/membership) -> using the slower UI path")
 
+            # clean slate before release: makes the basket the authoritative view during grabbing
+            # (all-or-nothing reconciliation). Safe -- a done week is skipped earlier via the DB.
+            try:
+                book.clear_basket(page)
+            except PWError:
+                pass
+
             # (2) wait until just before the release time (lead so a poll straddles the instant)
             if not args.no_wait:
                 book.wait_until(_release_with_lead(args.release_time, PRE_RELEASE_LEAD))
@@ -250,6 +257,10 @@ def main():
                 notify.send_email(f"[Better] {target.strftime('%m/%d')} grab error",
                                   f"Run failed: {e}\nPlease check manually.")
         finally:
+            try:
+                sess.close()
+            except Exception:
+                pass
             ctx.close()
 
 
@@ -266,7 +277,7 @@ def grab_day(page, url, date, candidates, target_count, args, sess=None) -> list
     api_ready = bool(sess and sess.token and sess.membership_user_id)
 
     if api_ready:
-        added = _grab_via_api(sess, date, candidates, target_count, args, added, deadline)
+        added = _grab_via_api(page, sess, date, candidates, target_count, args, added, deadline)
 
     if len(added) < target_count and time.time() < deadline:
         if api_ready:
@@ -276,31 +287,70 @@ def grab_day(page, url, date, candidates, target_count, args, sess=None) -> list
     return added
 
 
-def _grab_via_api(sess, date, candidates, target_count, args, added, deadline) -> list:
-    """Fast path: poll /v2/times and grab via POST /cart/add. Mutates+returns `added`."""
+def _grab_via_api(page, sess, date, candidates, target_count, args, added, deadline) -> list:
+    """Fast path: parallel-read /v2/slots for the wanted times, pick a free court in each, and
+    add them all in ONE batch POST /cart/add. Mutates+returns `added`.
+
+    Batch (not concurrent POSTs) because the cart optimistically locks -- parallel writes 409.
+    The basket is cleared before release (see main), so on any partial/conflict we can trust the
+    basket as the authoritative view of what we actually hold.
+    """
     attempt = 0
+    cand_starts = {f.split("-")[0] for f in candidates}
     while len(added) < target_count and time.time() < deadline:
         attempt += 1
-        rows = {r["frag"]: r for r in sess.times(date)}
+        need = target_count - len(added)
         got_starts = {a["start"] for a in added}
-        to_try = select_to_grab_api(rows, candidates, got_starts, target_count - len(added))
-        book.log(f"[api] attempt #{attempt} grabbed {len(added)}/{target_count}; "
-                 f"bookable this round: {[book.pretty(f) for f in to_try] or 'none'}")
-        progressed = False
-        for frag in to_try:  # by priority, filtered, truncated to the remaining count
-            if len(added) >= target_count:
-                break
-            court = sess.grab_one(date, rows[frag])
+        want = [f for f in candidates if f.split("-")[0] not in got_starts]
+
+        slots_map = sess.slots_many(date, want)  # parallel reads (~one round-trip)
+        avail = {f: {"bookable": any(c["bookable"] for c in courts)}
+                 for f, courts in slots_map.items()}
+        to_try = select_to_grab_api(avail, candidates, got_starts, need)
+        picks = []
+        for f in to_try:  # by priority, truncated to need
+            court = next((c for c in slots_map.get(f, []) if c["bookable"]), None)
             if court:
-                added.append({"start": frag.split("-")[0], "end": frag.split("-")[1],
-                              "court": court.get("court", "")})
-                book.log(f"  ⚡ grabbed {book.pretty(frag)} -> {court.get('court', '')}")
-                progressed = True
+                picks.append((f, court))
+        book.log(f"[api] attempt #{attempt} grabbed {len(added)}/{target_count}; "
+                 f"bookable this round: {[book.pretty(f) for f, _ in picks] or 'none'}")
+
+        if picks:
+            ok, cnt = sess.add_batch([c for _, c in picks])
+            expected = len(added) + len(picks)
+            if ok and cnt == expected:
+                for f, court in picks:
+                    added.append({"start": f.split("-")[0], "end": f.split("-")[1],
+                                  "court": court.get("court", "")})
+                    book.log(f"  ⚡ grabbed {book.pretty(f)} -> {court.get('court', '')}")
+            else:
+                # partial / 409 / stale pick -> don't trust assumptions, read the real basket
+                book.log(f"  ⚠️ batch add ok={ok} cart={cnt} expected={expected} "
+                         f"-> reconciling from basket")
+                added[:] = _reconcile_from_basket(page, cand_starts)
+                book.log(f"  reconciled: hold {len(added)} -> {sorted(a['start'] for a in added)}")
         if len(added) >= target_count:
             break
-        if not progressed:
-            time.sleep(API_POLL_GAP)  # nothing bookable yet -> poll again fast (slots released gradually at 22:00)
+        if not picks:
+            time.sleep(API_POLL_GAP)  # nothing bookable yet -> poll again fast
     return added
+
+
+def _reconcile_from_basket(page, cand_starts) -> list:
+    """Authoritative view of what we actually hold: read the basket, keep items whose start time
+    is one of our candidates (basket was cleared before release, so it's all from this run).
+    One item per start time (one court per slot)."""
+    out, seen = [], set()
+    try:
+        items = book.read_basket(page)
+    except PWError:
+        return []
+    for it in items:
+        st = it.get("start")
+        if st in cand_starts and st not in seen:
+            seen.add(st)
+            out.append({"start": st, "end": it.get("end", ""), "court": it.get("court", "")})
+    return out
 
 
 def _grab_via_ui(page, url, candidates, target_count, args, added, deadline) -> list:
