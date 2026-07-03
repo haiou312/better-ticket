@@ -7,14 +7,14 @@ This is written primarily for **macOS**, with Linux server differences at the en
 
 ## What it will do (read this first)
 
-- cron triggers every day **after the UK 22:00 (10pm) release**; **which days it actually grabs is decided by `.env`'s `RUN_DAYS`** (default Wed/Thu/Fri, changeable). A run day grabs **TARGET_COUNT** courts (default 4, changeable in `.env`) of different slots on the "run day + 7 days" day (preferring 18:00→20:00, with 17:20 as fallback).
-- **All or nothing**: if a day can't be filled, clear it and give up that day; the next run day grabs its corresponding next-week date instead; if the last day in `RUN_DAYS` still fails, give up for the week. Once a day fills up, the rest of the week's days auto-skip (a database flag).
+- cron triggers every day **after the UK 22:00 (10pm) release**; **which days it actually grabs is decided by `.env`'s `RUN_DAYS`** (default Wed/Thu/Fri, changeable). Each run day INDEPENDENTLY grabs the "run day + 7" day's slots in priority order (18:00 → 18:40 → 19:20 → 20:00 → 17:20), one court each, keeping whatever is free.
+- **No target, never clears**: it keeps whatever it grabs (a half set is fine). The three run days do NOT check each other — over a week it books next Wed, next Thu AND next Fri (up to 5 courts each = up to 15 holds). You curate the basket and pay manually.
 - Grabbed courts are **added to the basket and an email is sent** to notify you, **never auto-paying**.
 
 ### ⚠️ Three hard prerequisites (it won't succeed without them)
 1. **On the `RUN_DAYS` days, at UK 22:00 (10pm) the machine must be on, awake, and online** (a laptop that's asleep/offline won't run).
 2. **The machine's timezone must align with the release time** (see step 5).
-3. **After receiving the "grabbed it" email, you must pay before the basket expires** — the script judges "the week is done" from the database, won't auto re-grab, and if unpaid the week ends up empty.
+3. **After receiving the email, pick what you want, delete the rest, and pay before the basket expires** — the script never clears and never pays, so unwanted/extra holds stay in the basket until you remove them or they expire.
 
 ---
 
@@ -62,7 +62,6 @@ Open `.env` in an editor and fill in:
 | Variable | What to put |
 |------|--------|
 | `BETTER_USERNAME` / `BETTER_PASSWORD` | your Better login email / password |
-| `TARGET_COUNT` | how many courts to grab in a day (default `4`; change it here later if you want) |
 | `RUN_DAYS` | which days to run (default `Wed,Thu,Fri`). Comma-separated abbreviations, e.g. `Mon,Wed,Fri` / `Mon,Fri` / `Wed`. Each run day grabs the "it + 7" day, preferring the earliest day, rolling over to the next run day if not filled. **Change days only here later** |
 | `GMAIL_USER` | the Gmail address used to send notifications |
 | `GMAIL_APP_PASSWORD` | Gmail **app-specific password** (16 chars, not your login password) → Google Account → Security → 2-Step Verification → App passwords to generate |
@@ -146,7 +145,7 @@ The cron environment differs from your terminal, so first verify with a **tempor
 ```bash
 crontab -e
 # Temporarily add a line (runs every minute, against a known date, no waiting for release, no email, target 1):
-* * * * * cd <PROJECT_DIR> && <UV_PATH> run python weekly_grab.py --no-wait --no-email --target-date <some future weekday> --target-count 1 >> <PROJECT_DIR>/grab.log 2>&1
+* * * * * cd <PROJECT_DIR> && <UV_PATH> run python weekly_grab.py --no-wait --no-email --target-date <some future weekday> --max-minutes 1 >> <PROJECT_DIR>/grab.log 2>&1
 ```
 After 1–2 minutes:
 ```bash
@@ -164,7 +163,7 @@ rm -f bookings.db        # clear the test records to start formally from clean
 
 | What you want | How |
 |----------|--------|
-| Change how many to grab | edit `.env`'s `TARGET_COUNT` and save (takes effect next time, no restart/cron change) |
+| Change which days it runs | edit `.env`'s `RUN_DAYS` and save (takes effect next run, no restart/cron change) |
 | View run logs | `tail -f <PROJECT_DIR>/grab.log` |
 | View grab history | `uv run python -c "import db,json;[print(r['run_date'],r['run_weekday'],r['target_date'],r['status'],r['added_count']) for r in db.history()]"` |
 | Pause for a while | `crontab -e` and prefix that line with `#` to comment it out; to resume, remove the `#` |
@@ -182,8 +181,8 @@ rm -f bookings.db        # clear the test records to start formally from clean
 | Login fails | check the `.env` account/password; delete `.browser-profile/` and log in again; look at `shots/login-*.png` |
 | Always "can't find a space" | (1) wrong timezone/release time (step 5) (2) that slot really was full (3) increase `--max-minutes` |
 | cron didn't run | machine asleep/off/offline; wrong timezone; `<UV_PATH>`/`<PROJECT_DIR>` typo; macOS disk access (step 7.4) |
-| DB says "the week is done" but actually you didn't pay and it expired | `rm -f bookings.db` to reset (or delete just that week), and it will re-grab next time |
-| Want to see what it's actually clicking | add `--headed` to any command to observe with a headed browser (e.g. `weekly_grab.py --headed --no-wait --target-date <day> --target-count 1`) |
+| Re-ran the same day and the basket has duplicates | expected — it never dedups or clears; just remove the extras in the basket before paying |
+| Want to see what it's actually clicking | add `--headed` to any command to observe with a headed browser (e.g. `weekly_grab.py --headed --no-wait --target-date <day> --max-minutes 1`) |
 
 ---
 

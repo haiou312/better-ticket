@@ -10,22 +10,19 @@ A Playwright + Python script that automatically grabs badminton courts on [booki
 
 Two entry points:
 
-- **`weekly_grab.py` (the workhorse, paired with cron)** — automatically grabs "4 courts on a single day" every week.
+- **`weekly_grab.py` (the workhorse, paired with cron)** — on each RUN_DAYS day, grabs that day's preferred slots (one court each) and keeps whatever it gets.
 - **`book.py` (manual version)** — grab a specified date/slots on demand, view availability, empty the basket, debug.
 
-### weekly_grab logic (repeats every week)
+### weekly_grab logic
 
-- Each week it only needs N slots on **one day** (default 4; a single account can only book 1 court at a given time, so it's N **different** slots on the same day).
-- Which days it runs is decided by `.env`'s **`RUN_DAYS`** (default `Wed,Thu,Fri`; can be changed to `Mon,Wed,Fri`, `Mon,Fri`, `Wed`, etc.).
-- Target date = **run day + 7**: each run day grabs the "it + 7" day (e.g. Wed grabs next Wednesday), **preferring the earliest run day**.
-- **Cascade**: in `RUN_DAYS` order, grab the earliest day first; if it can't be filled that day, give up that day and the next run day grabs its corresponding next-week date; if the last day in `RUN_DAYS` still fails, **give up for the week**.
-- **How do later run days know whether earlier ones succeeded?** Via the database's **per-week `secured` flag** — all run days of the same week land at +7 in the same next-week ISO week and share one flag; once a day fills up it's flagged, and later days that read it will skip.
-- **All or nothing**: only "N filled on a single day" is accepted. If a day can't be filled, the **scattered courts are cleared** so half a set isn't left.
-- **Stop once full**: after filling N on a day, the rest of the week's days auto-skip (judged from the **SQLite** record, not the account — faster, and avoids re-grabbing).
-- Slot priority: `18:00→18:40→19:20→20:00`, with `17:20` as fallback if any are missing. It doesn't start grabbing until the release time (default 22:00, i.e. 10pm UK).
-- Grabbed → added to basket → email sent (which day, which courts + payment link) → written to SQLite.
+- On each day in `.env`'s **`RUN_DAYS`** (default `Wed,Thu,Fri`), it runs **independently** — no cross-day checks, no "week already done" skip.
+- Target date = **run day + 7** (this Wed → next Wed, Thu → next Thu, Fri → next Fri). So over a week it books **next Wed, next Thu AND next Fri**.
+- It grabs, **in priority order**, one court each: `18:00 → 18:40 → 19:20 → 20:00 → 17:20`. **No target count** — it tries all of them and keeps whatever is free.
+- Adds are **sequential** (one court at a time): the cart returns 409 on concurrent writes and can reject a whole batch, so grabbing one-by-one means a taken slot only fails itself, not the rest.
+- **Never clears, never pays.** A half set is fine — you curate the basket and pay manually. It doesn't start until the release time (default 22:00 = 10pm UK) and begins a few seconds early so a poll straddles the release instant.
+- Every run day **emails what it grabbed** (date + slots + courts + payment link), **even if it got 0**. SQLite keeps a per-run history log only.
 
-> ⚠️ Because "whether the week is done" is judged by the database: **after grabbing, please pay before the basket expires**, otherwise the script will think it's complete and won't top up this week, leaving you with nothing.
+> ⚠️ It **over-grabs on purpose** and never removes anything: up to 5 courts × 3 days = **up to 15 holds a week**. **Before paying, delete the ones you don't want** — otherwise you'd pay for all of them. Nothing is ever auto-paid.
 
 ---
 
@@ -50,7 +47,6 @@ cp .env.example .env                  # fill in account/password/email (see "Par
 | Variable | Description |
 |------|------|
 | `BETTER_USERNAME` / `BETTER_PASSWORD` | Better login (required for unattended cron) |
-| `TARGET_COUNT` | how many courts to grab in a day (default `4`). **Change this to adjust the count; it takes effect on the next run, no need to change cron/restart** |
 | `RUN_DAYS` | which days to run (default `Wed,Thu,Fri`). Comma-separated abbreviations, e.g. `Mon,Wed,Fri` / `Mon,Fri` / `Wed`. **Change this to switch days** (set cron to run daily and let this decide whether today does any work) |
 | `GMAIL_USER` | the Gmail address used to send mail |
 | `GMAIL_APP_PASSWORD` | Gmail **app-specific password** (not your login password: Google Account → Security → 2-Step Verification → App passwords) |
@@ -60,17 +56,16 @@ cp .env.example .env                  # fill in account/password/email (see "Par
 
 | Argument | Description | Default |
 |------|------|------|
-| `--target-count` | how many to fill in one day | reads `.env`'s `TARGET_COUNT` (default 4); the command line can override |
 | `--windows` | preferred slots (in priority order, space-separated) | `18:00-18:40 18:40-19:20 19:20-20:00 20:00-20:40` |
-| `--fallback` | fallback slots | `17:20-18:00` |
+| `--fallback` | lower-priority slots, tried after `--windows` | `17:20-18:00` |
 | `--release-time` | release time `HH:MM`; don't grab until then | `22:00` (10pm UK) |
-| `--max-minutes` | maximum time per run (minutes) | `10` |
+| `--max-minutes` | maximum time per run (minutes) | `5` |
 | `--venue` / `--activity` | venue / activity slug | `finsbury-leisure-centre` / `badminton-40min` |
 | `--headed` | headed browser (default is headless, cron-friendly) | no |
 | `--no-wait` | don't wait for release time, grab immediately (debugging) | — |
 | `--no-email` | don't send email | — |
 | `--target-date` | override the target date `YYYY-MM-DD` (debugging) | auto = today + 7 |
-| `--force` | run even if today is not Wed/Thu/Fri | — |
+| `--force` | run even if today is not in RUN_DAYS | — |
 
 ### `book.py` command-line arguments (manual version)
 
@@ -85,9 +80,9 @@ cp .env.example .env                  # fill in account/password/email (see "Par
 uv run python weekly_grab.py
 
 # [Debug] Headed observation, specify a date, don't wait for release, grab only 1
-uv run python weekly_grab.py --headed --no-wait --target-date 2026-06-11 --target-count 1
+uv run python weekly_grab.py --headed --no-wait --target-date 2026-06-11 --max-minutes 1
 
-# Change "how many to grab": edit TARGET_COUNT in .env and save (takes effect on the next run)
+# Change which days it runs: edit RUN_DAYS in .env; change slots: --windows/--fallback (take effect next run)
 
 # View availability for a day (read-only, no login or ordering)
 uv run python book.py --date 2026-06-11 --list
@@ -133,7 +128,7 @@ uv run pytest
 | `weekly_grab.py` | weekly auto-grab (cron entry point / main orchestration) |
 | `api.py` | **fast path**: drives the Better backend REST API directly (poll `/v2/times`, POST `/cart/add`) instead of reloading + clicking — much faster to claim a slot |
 | `book.py` | manual version + all reusable Playwright functions (also the UI fallback path) |
-| `db.py` | SQLite: `weeks` (whether the week is done, the decision basis) + `runs` (run log) |
+| `db.py` | SQLite: `runs` (per-run history log). The older `weeks` table is no longer consulted for decisions. |
 | `notify.py` | Gmail SMTP email notifications |
 | `bookings.db` | SQLite data (created automatically, gitignored) |
 | `tests/test_logic.py` | pytest pure-logic unit tests: `uv run pytest` (no browser/network, seconds) |

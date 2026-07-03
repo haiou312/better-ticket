@@ -1,7 +1,7 @@
 """Pure logic unit tests (no browser/network/login).
 
 Run:  uv run pytest
-Covers: date computation, ISO week, RUN_DAYS/TARGET_COUNT parsing, slot formatting, SQLite decisions, email copy.
+Covers: date computation, ISO week, RUN_DAYS parsing, slot formatting, SQLite logging, grab selection, email copy.
 Not covered (depends on the real site, left to verify_*.py for manual/integration testing): login, grabbing, court selection, reading account bookings, add to basket.
 """
 import datetime as dt
@@ -86,18 +86,6 @@ def test_fmt_days_sorted_names():
     assert w._fmt_days({4, 2, 3}) == "Wed,Thu,Fri"
 
 
-# ---------------- TARGET_COUNT parsing ----------------
-
-def test_target_count_from_env(no_dotenv, monkeypatch):
-    monkeypatch.setenv("TARGET_COUNT", "6")
-    assert w._env_target_count() == 6
-
-
-def test_target_count_default_on_bad(no_dotenv, monkeypatch):
-    monkeypatch.setenv("TARGET_COUNT", "abc")
-    assert w._env_target_count() == 4
-
-
 # ---------------- SQLite decisions (temporary database) ----------------
 
 def test_secured_flow(tmp_path):
@@ -144,24 +132,20 @@ def test_record_run_and_history(tmp_path):
 
 # ---------------- email copy ----------------
 
-def test_email_success():
-    added = [{"start": "18:00", "end": "18:40", "court": "Court 2"}]
-    subj, body = w.email_success(dt.date(2026, 6, 24), "Wed", added, 4)
-    assert "✅" in subj and "06/24" in subj
-    assert "Court 2" in body
+def test_email_report_grabbed():
+    added = [{"start": "18:00", "end": "18:40", "court": "Court 2"},
+             {"start": "18:40", "end": "19:20", "court": "Court 5"}]
+    subj, body = w.email_report(dt.date(2026, 6, 24), "Wed", added, 5)
+    assert "06/24" in subj and "2/5" in subj
+    assert "Court 2" in body and "Court 5" in body
+    assert "REMOVE the rest" in body
     assert book.CHECKOUT_URL in body               # contains the payment link
 
 
-def test_email_partial():
-    subj, body = w.email_partial(dt.date(2026, 6, 24), "Wed", 2, 4)
-    assert "⏭" in subj
-    assert "2/4" in body
-
-
-def test_email_giveup():
-    subj, body = w.email_giveup(dt.date(2026, 6, 24), 3, 4)
-    assert "❌" in subj
-    assert "given up" in body
+def test_email_report_zero():
+    subj, body = w.email_report(dt.date(2026, 6, 24), "Wed", [], 5)
+    assert "0/5" in subj
+    assert "Nothing" in body
 
 
 # ---------------- confirmed-booking parsing (fragile regex, tested closely) ----------------
@@ -258,27 +242,6 @@ def test_select_to_grab_skips_no_href():
     assert w.select_to_grab(cards, ["18:00-18:40"], set(), 4) == []
 
 
-# ---------------- outcome decision ----------------
-
-def test_decide_outcome():
-    assert w.decide_outcome(4, 4, False) == "secured"
-    assert w.decide_outcome(5, 4, True) == "secured"
-    assert w.decide_outcome(2, 4, False) == "partial"
-    assert w.decide_outcome(2, 4, True) == "given_up"
-    assert w.decide_outcome(0, 4, True) == "given_up"
-
-
-# ---------------- merging basket court numbers ----------------
-
-def test_merge_court_info():
-    added = [{"start": "18:00", "end": "18:40", "court": ""},
-             {"start": "19:20", "end": "20:00", "court": ""}]
-    basket = [{"start": "18:00", "court": "Court 2"},
-              {"start": "19:20", "court": "Court 5"},
-              {"start": "99:99", "court": "X"}]
-    out = w.merge_court_info(added, basket)
-    assert out[0]["court"] == "Court 2"
-    assert out[1]["court"] == "Court 5"
 
 
 # ---------------- api.py parsers (fixtures mirror the real backend responses) ----------------
